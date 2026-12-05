@@ -6,7 +6,10 @@ export const pool = (g.pool ??= new pg.Pool({
   connectionString:
     process.env.DATABASE_URL ||
     "postgres://postgres:localonly@127.0.0.1:55432/oncology",
-  connectionTimeoutMillis: 4000,
+  // Neon's free tier sleeps when idle; allow time for it to wake.
+  connectionTimeoutMillis: 10000,
+  // Serverless functions each hold their own pool; keep it small.
+  max: process.env.VERCEL ? 3 : 10,
 }));
 export const db = drizzle(pool);
 export const active = async () =>
