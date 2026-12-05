@@ -92,10 +92,13 @@ for _, u in links(price):
     if not re.search(r"-01_0[123]\.xlsx$", u):
         continue
     for i, r in rows(u, 0):
-        if i == 1 and r[1] != "薬価基準収載医薬品コード":
+        if i == 1 and (r[1] != "薬価基準収載医薬品コード" or r[12] != "薬価" or r[10] != "先発医薬品"):
             raise ValueError(r)
         if re.fullmatch("[0-9A-Z]{12}", r[1]):
-            out["prices"].append([u, i, *[r[j] for j in [1, 2, 3, 7, 8, 13, 0]]])
+            # Appended: price, generic, brand, brand with generic, notes, 局, 麻.
+            out["prices"].append(
+                [u, i, *[r[j] for j in [1, 2, 3, 7, 8, 13, 0, 12, 9, 10, 11, 14, 4, 5]]]
+            )
 hot = next(
     u
     for _, u in links("https://www2.medis.or.jp/hcode/")
@@ -105,12 +108,14 @@ z = zipfile.ZipFile(io.BytesIO(get(hot)))
 name = next(n for n in z.namelist() if re.search(r"/MEDIS\d{8}\.TXT$", n))
 reader = csv.reader(io.StringIO(z.read(name).decode("cp932")))
 header = next(reader)
-if header[7] != "個別医薬品コード":
+if header[7] != "個別医薬品コード" or header[21] != "販売会社":
     raise ValueError(header)
 for i, r in enumerate(reader, 2):
     if r:
         out["hot"].append(
-            [hot, i, *[r[j] for j in [0, 1, 6, 7, 8, 9, 11, 13, 20, 22, 23]]]
+            # Appended: package form, unit count and unit, total and unit, distributor.
+            # The free release leaves the JAN column (5) empty, so it is not kept.
+            [hot, i, *[r[j] for j in [0, 1, 6, 7, 8, 9, 11, 13, 20, 22, 23, 14, 15, 16, 17, 18, 21]]]
         )
 print("Loaded masters", flush=True)
 base = "https://www.gan.med.kyushu-u.ac.jp/medical/regimen/"

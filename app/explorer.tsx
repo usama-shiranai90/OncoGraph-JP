@@ -1117,7 +1117,13 @@ export default function Explorer({
     <header>
       <Link className="brand" href="/">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img className="logo" src="/ku-logo.webp" alt="Kyushu University" width={44} height={44} />
+        <img
+          className="logo"
+          src="/ku-logo.webp"
+          alt="Kyushu University"
+          width={44}
+          height={44}
+        />
         <span>
           OncoGraph <b>KU</b>
           <small>{tr("appTagline")}</small>
@@ -1607,49 +1613,49 @@ export default function Explorer({
                     <Maximize />
                   </Button>
                 </div>
-                {!graph.path && (
-                  <div className="legend">
-                    {allKinds.map((k) => {
-                      const allowed = !cfg.kinds || cfg.kinds.includes(k);
-                      const n = graph.nodes.filter(
-                        (x) => x.kind === k && x.id !== root,
-                      ).length;
-                      if (!n) return null;
-                      return (
-                        <button
-                          key={k}
-                          aria-pressed={visible(k)}
-                          title={
-                            allowed
-                              ? ""
-                              : roles[role].label[lang === "ja" ? 0 : 1]
-                          }
-                          className={allowed ? "" : "outside"}
-                          onClick={() =>
-                            allowed
-                              ? Off((s) => {
-                                  const c = new Set(s);
-                                  if (c.has(k)) c.delete(k);
-                                  else c.add(k);
-                                  return c;
-                                })
-                              : pickRole("researcher")
-                          }
-                        >
-                          <i style={{ background: colorOf(k) }} />
-                          {kindLabel(lang, k)} <b>{n}</b>
-                        </button>
-                      );
-                    })}
-                    <span className="lines">
-                      <span className="solid" /> {tr("supported")}
-                      <span className="dashed" /> {tr("checkMapping")}
-                    </span>
-                  </div>
-                )}
               </>
             )}
             <div className="foot">
+              {graph && !table && !graph.path && (
+                <div className="legend">
+                  {allKinds.map((k) => {
+                    const allowed = !cfg.kinds || cfg.kinds.includes(k);
+                    const n = graph.nodes.filter(
+                      (x) => x.kind === k && x.id !== root,
+                    ).length;
+                    if (!n) return null;
+                    return (
+                      <button
+                        key={k}
+                        aria-pressed={visible(k)}
+                        title={
+                          allowed
+                            ? ""
+                            : roles[role].label[lang === "ja" ? 0 : 1]
+                        }
+                        className={allowed ? "" : "outside"}
+                        onClick={() =>
+                          allowed
+                            ? Off((s) => {
+                                const c = new Set(s);
+                                if (c.has(k)) c.delete(k);
+                                else c.add(k);
+                                return c;
+                              })
+                            : pickRole("researcher")
+                        }
+                      >
+                        <i style={{ background: colorOf(k) }} />
+                        {kindLabel(lang, k)} <b>{n}</b>
+                      </button>
+                    );
+                  })}
+                  <span className="lines">
+                    <span className="solid" /> {tr("supported")}
+                    <span className="dashed" /> {tr("checkMapping")}
+                  </span>
+                </div>
+              )}
               <ShieldCheck size={13} /> {tr("notice")}
               {graph?.truncated && (
                 <b className="warnpill">{tr("truncated")}</b>

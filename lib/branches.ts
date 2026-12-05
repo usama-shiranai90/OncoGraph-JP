@@ -9,7 +9,7 @@ with seeds as (
  select id, array[]::uuid[] steps,null::text route from entities where batch=$1 and id=$2 and kind in ('Ingredient','Listed substance')
  union all select r.target,array[r.id],e.raw->>'投与経路 / Route' from relationships r join evidence_references e on e.batch=r.batch and e.id=r.ref where r.batch=$1 and r.source=$2 and r.kind in ('Contains','PDF name match','PDF ingredient candidate')
 ), links as (
- select s.id ingredient,r.target endpoint,s.steps||r.id steps from seeds s join relationships r on r.batch=$1 and r.source=s.id and r.kind in ('Ingredient name match','Price listing','RxNorm name match')
+ select s.id ingredient,r.target endpoint,s.steps||r.id steps from seeds s join relationships r on r.batch=$1 and r.source=s.id and r.kind in ('Ingredient name match','Biosimilar listing','Price listing','RxNorm name match')
  join evidence_references ev on ev.batch=r.batch and ev.id=r.ref
  where r.kind='RxNorm name match' or s.route is null
  or ev.raw->>'dosageGroup'=case s.route when '経口 / Oral' then '内用薬' when '静注 / IV' then '注射薬' when '皮下注 / SC' then '注射薬' end

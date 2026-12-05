@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { pool, norm } from "../lib/db";
 import { uid } from "../lib/import";
+import { parseRegimenText } from "../lib/regimen-text";
 type Raw = Record<string, string>;
 type Row = Record<string, unknown>;
 type Snapshot = Record<
@@ -13,6 +14,9 @@ const data: Snapshot = JSON.parse(
 const c = await pool.connect();
 const q = async (s: string, ...args: unknown[]) =>
   (await c.query(s, args)).rows;
+// Keep only filled source cells so empty flags do not crowd the key facts.
+const present = (r: Record<string, string>) =>
+  Object.fromEntries(Object.entries(r).filter(([, v]) => v));
 const canonical = (x: string) => norm(x).replace(/\s/g, "");
 const salt = (x: string) =>
   canonical(x).replace(
@@ -28,7 +32,7 @@ async function run() {
     : old?.report?.base === undefined
       ? old?.id || null
       : old.report.base;
-  const fingerprint = "official-v5:" + uid(JSON.stringify(data), base || ""),
+  const fingerprint = "official-v6:" + uid(JSON.stringify(data), base || ""),
     batch = uid(fingerprint);
   if ((await q("select id from import_batches where id=$1", batch)).length) {
     await q("commit");
@@ -174,8 +178,15 @@ async function run() {
     maker,
     expiry,
     dosageGroup,
+    price,
+    generic,
+    brand,
+    brandWithGeneric,
+    notes,
+    pharmacopoeia,
+    narcotic,
   ] of data.prices) {
-    if (!dosageGroup)
+    if (!dosageGroup || price === undefined)
       throw Error(
         "Refresh the source cache with sources:fetch before publishing",
       );
@@ -207,9 +218,18 @@ async function run() {
     const matches = drugs.filter((x) =>
       special ? x.ja === special[0] : lexical(x.ja) === lexical(ingredient),
     );
+    // Biosimilars carry a ［…後続N］ qualifier. They get their own link kind to
+    // the reference ingredient so they are visible but never merged with it.
+    const reference = /［[^］]*後続[0-9０-９]*］$/u.test(ingredient)
+      ? ingredient.replace(/［[^］]*後続[0-9０-９]*］$/u, "")
+      : "";
+    const biosimilarOf = reference
+      ? drugs.filter((x) => lexical(x.ja) === lexical(reference))
+      : [];
     if (
       !/^42[1-9]/.test(code) &&
       !matches.length &&
+      !biosimilarOf.length &&
       !/ホリナート|メドロキシプロゲステロン|ゴセレリン|リュープロレリン|オクトレオチド|ランレオチド/.test(
         ingredient,
       )
@@ -223,6 +243,16 @@ async function run() {
       maker,
       expiry,
       dosageGroup,
+      ...present({
+        "薬価（円） / NHI price (yen)": price,
+        "後発医薬品 / Generic": generic,
+        "先発医薬品 / Brand": brand,
+        "後発品のある先発品 / Brand with generic": brandWithGeneric,
+        "バイオ後続品 / Biosimilar": reference ? "○" : "",
+        "日本薬局方 / Japanese Pharmacopoeia": pharmacopoeia,
+        "麻薬 / Narcotic": narcotic,
+        "備考 / Notes": notes,
+      }),
       ...(special ? { "Formulation reference": special[1] } : {}),
       "Matching method":
         "Local candidate only. Full ingredient names with selected salt, recombinant and abbreviation normalization, or a separately flagged formulation reference. Confirm exact formulation and route.",
@@ -234,6 +264,8 @@ async function run() {
     edge(substance, id, "Price listing", ref);
     for (const d of matches)
       edge(d.id, id, "Ingredient name match", ref, "Inferred");
+    for (const d of biosimilarOf)
+      edge(d.id, id, "Biosimilar listing", ref, "Inferred");
   }
   const identifiers = new Map<string, Row>();
   for (const [
@@ -250,6 +282,12 @@ async function run() {
     maker,
     change,
     date,
+    packForm,
+    packCount,
+    packUnit,
+    packTotal,
+    packTotalUnit,
+    distributor,
   ] of data.hot) {
     if (!nhi.has(n) || change === "4") continue;
     if (!/^\d{13}$/.test(h13) || !h13.startsWith(h7) || h7.length !== 7)
@@ -268,6 +306,16 @@ async function run() {
         maker,
         change,
         date,
+        ...present({
+          "包装 / Package": [
+            packForm,
+            packCount && packCount + packUnit,
+            packTotal && packTotal !== packCount && packTotal + packTotalUnit,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          "販売会社 / Distributor": distributor,
+        }),
       });
     const product = node("Product", name, ref, h9, h9);
     for (const [kind, code] of [
@@ -359,6 +407,13 @@ async function run() {
       if (aliases[name] && stem(ja) === aliases[name])
         edge(id, rx, "Translation match", ref, "Inferred");
   }
+  // The hospital's own four-level label, as printed in each regimen header.
+  const emeticEn: Raw = {
+    高度: "High",
+    中等度: "Moderate",
+    軽度: "Low",
+    最小度: "Minimal",
+  };
   for (const [
     url,
     page,
@@ -368,14 +423,37 @@ async function run() {
     excerpt,
     heading,
   ] of data.pdf) {
+    const parsed = parseRegimenText(excerpt);
     const ref = evidence(url, page, "Kyushu University Hospital PDF", {
       document,
       page: String(page),
       cancer,
       heading,
       "Extracted text · check original layout": excerpt,
+      ...present({
+        "投与間隔（日） / Interval (days)": parsed.interval,
+        "催吐リスク / Emetic risk": parsed.emetic,
+        "投与内容（抽出・原本確認） / Dosing (extracted, check original)":
+          parsed.dosing.join("\n"),
+        "備考（抽出） / Remarks (extracted)": parsed.remarks,
+      }),
     });
     const id = node("Hospital regimen", name, ref, "", ref, "PDF extraction");
+    if (parsed.emetic)
+      edge(
+        id,
+        node(
+          "Emetic risk",
+          parsed.emetic,
+          ref,
+          "",
+          "emetic:" + parsed.emetic,
+          "Source-supported",
+          emeticEn[parsed.emetic] || "",
+        ),
+        "Emetic risk",
+        ref,
+      );
     const group =
       cancers.get(cancer) ||
       node("Cancer", cancer, ref, "", "hospital:" + cancer);

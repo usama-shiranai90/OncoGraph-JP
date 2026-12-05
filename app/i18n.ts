@@ -161,6 +161,7 @@ const kinds: Record<string, string> = {
   HOT9: "HOT9",
   HOT13: "HOT13",
   Claims: "レセプト電算コード",
+  "Emetic risk": "催吐リスク",
   RxCUI: "RxCUI",
 };
 const statuses: Record<string, string> = {
@@ -185,11 +186,13 @@ const relations: Record<string, string> = {
   "Example for": "商品名の例",
   "Grouped under": "上位分類",
   "Has Claims": "レセプト電算",
+  "Emetic risk": "催吐リスク",
   "Has HOT13": "HOT13",
   "Has HOT7": "HOT7",
   "Has HOT9": "HOT9",
   "Has YJ": "YJ",
   "Ingredient name match": "成分名一致",
+  "Biosimilar listing": "バイオ後続品の収載",
   "Listed as": "収載コード",
   "Listed under": "一覧に掲載",
   "PDF ingredient candidate": "PDF成分候補",

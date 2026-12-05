@@ -33,6 +33,7 @@ export const palette: Record<string, string> = {
   HOT9: "#8a8a92",
   HOT13: "#8a8a92",
   Claims: "#8a8a92",
+  "Emetic risk": "#b5600b",
   RxCUI: "#b5600b",
 };
 export const colorOf = (kind: string) => palette[kind] || "#6b6b73";
@@ -56,6 +57,7 @@ const rank: Record<string, number> = {
   HOT9: 6,
   HOT13: 6,
   Claims: 6,
+  "Emetic risk": 4,
 };
 const rankOf = (k: string) => rank[k] ?? 5;
 export const supported = (s: string) => s === "Source-supported";

@@ -151,7 +151,9 @@ export async function GET(req: Request) {
         for (const r of rows)
           for (const k of ["source", "target"])
             if (!ids.has(r[k])) {
-              if (ids.size >= 120) {
+              // The largest direct neighbourhood (breast cancer) has about 200
+              // links; 300 keeps every first-level view complete.
+              if (ids.size >= 300) {
                 truncated = true;
                 continue;
               }
