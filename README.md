@@ -2,6 +2,22 @@
 
 OncoGraph KU is a local research tool for exploring relationships between Japanese oncology regimen publications, diagnoses, drug ingredients, and product identifiers. Graph links show their supporting evidence. Use it for research only and keep patient records out of the app.
 
+## Screenshots
+
+These views show breast cancer (乳がん) in the English interface. The header switches between the doctor, pharmacist and researcher views, and the language button switches between Japanese and English.
+
+**Doctor view.** The breast cancer category connects to its ICD-10 code, the disease names grouped under it, Kyushu University Hospital regimen listings and workbook regimens.
+
+![Breast cancer category in the doctor view](docs/screenshots/breast-cancer-map.png)
+
+**Regimen detail.** PER+HER+DOC (pertuzumab, trastuzumab and docetaxel) lists its constituent drugs, interval, drug count and reference ICD-10 code. The Evidence tab shows the source record and links to the original document.
+
+![PER+HER+DOC regimen detail](docs/screenshots/regimen-detail.png)
+
+**Pharmacist view.** Trastuzumab traces to its ATC code and to the Herceptin listings with their claims, HOT and YJ codes.
+
+![Trastuzumab products and codes in the pharmacist view](docs/screenshots/pharmacist-codes.png)
+
 ## Run and verify
 
 From the project directory, use Node.js 24 and Docker Compose.
