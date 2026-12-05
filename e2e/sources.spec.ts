@@ -27,21 +27,19 @@ test("trace a selected package with evidence for every hop", async ({
     expect(g.edges[0].raw["投与経路 / Route"]).toBe("静注 / IV");
     expect(g.edges[1].raw.dosageGroup).toBe("注射薬");
   }
-  await page.goto("/graph/" + reg.id);
+  await page.goto("/graph/" + reg.id + "?role=pharmacist");
+  await page.getByRole("tab", { name: "製品・コード" }).click();
   await page
     .locator(".cross")
     .getByRole("button", { name: "HOT13", exact: true })
     .click();
   await page.locator(".choices button").first().click();
-  await expect(page.getByText("Follow the evidence")).toBeVisible();
+  await expect(page.getByText("根拠をたどる")).toBeVisible();
   await expect(page.locator(".steps button")).toHaveCount(4);
   await expect(
-    page
-      .locator(".steps")
-      .getByText("Ingredient name match", { exact: false })
-      .first(),
+    page.locator(".steps").getByText("成分名一致", { exact: false }).first(),
   ).toBeVisible();
-  await page.getByText("Exit trace").click();
+  await page.getByText("経路表示を終了").click();
   await expect(page.locator(".cross")).toBeVisible();
 });
 test("a workbook listing matches its source page and strict paths exclude suggestions", async ({

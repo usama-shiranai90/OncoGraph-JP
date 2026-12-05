@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { Route } from "lucide-react";
+import { kindLabel, t, type Lang } from "./i18n";
 type Choice = {
   ingredient: string;
   english: string;
@@ -13,18 +14,19 @@ type Choice = {
 };
 export function Crosswalk({
   id,
-  jp,
+  lang,
   show,
 }: {
   id: string;
-  jp: boolean;
+  lang: Lang;
   show: (steps: string[]) => void;
 }) {
   const [rows, set] = useState<Choice[]>([]),
     [drug, D] = useState(""),
     [kind, K] = useState(""),
     [filter, F] = useState(""),
-    [error, E] = useState("");
+    [error, E] = useState(false),
+    [done, Done] = useState(false);
   useEffect(() => {
     let live = true;
     fetch("/api/graph/branches?id=" + id)
@@ -36,19 +38,22 @@ export function Crosswalk({
         if (live) set(v);
       })
       .catch(() => {
-        if (live) E("Code lookup unavailable");
+        if (live) E(true);
+      })
+      .finally(() => {
+        if (live) Done(true);
       });
     return () => {
       live = false;
     };
   }, [id]);
-  if (error) return <p>{error}</p>;
-  if (!rows.length)
-    return <p>No linked product or ATC records loaded for this selection.</p>;
+  if (error) return <p className="muted">{t(lang, "codeLookupFail")}</p>;
+  if (!done) return <p className="muted">{t(lang, "loading")}</p>;
+  if (!rows.length) return <p className="muted">{t(lang, "noRoutes")}</p>;
   const names = new Map(
     rows.map((r) => [
       r.ingredient,
-      jp ? r.ingredient : r.english || r.ingredient,
+      lang === "ja" ? r.ingredient : r.english || r.ingredient,
     ]),
   );
   const subset = rows.filter((r) => !drug || r.ingredient === drug),
@@ -65,13 +70,9 @@ export function Crosswalk({
   return (
     <section className="cross">
       <h4>
-        <Route size={16} /> Trace by ingredient
+        <Route size={16} /> {t(lang, "traceByIngredient")}
       </h4>
-      <p>
-        Known workbook routes filter oral and injectable listings. PDF and
-        ingredient searches can span routes. Check formulation. Product use in
-        the regimen is unknown.
-      </p>
+      <p className="caveat">{t(lang, "crossNote")}</p>
       <select
         aria-label="Trace ingredient"
         value={drug}
@@ -80,7 +81,7 @@ export function Crosswalk({
           K("");
         }}
       >
-        <option value="">All linked ingredients</option>
+        <option value="">{t(lang, "allIngredients")}</option>
         {[...names].map(([k, v]) => (
           <option key={k} value={k}>
             {v}
@@ -94,31 +95,31 @@ export function Crosswalk({
             aria-pressed={kind === k}
             onClick={() => K(kind === k ? "" : k)}
           >
-            {k}
+            {kindLabel(lang, k)}
           </button>
         ))}
       </div>
       <input
         aria-label="Filter linked codes"
-        placeholder="Filter product or identifier"
+        placeholder={t(lang, "filterCodes")}
         value={filter}
         onChange={(e) => F(e.target.value)}
       />
       <small>
-        {matches.length} matching routes{" "}
-        {rows.length > 5000 ? "· first 5,001 loaded" : ""}
+        {matches.length} {t(lang, "matchingRoutes")}
+        {rows.length > 5000 ? " · 5,001" : ""}
       </small>
       <div className="choices">
-        {matches.map((r) => (
+        {matches.slice(0, 300).map((r) => (
           <button
-            className="result"
+            className="row"
             key={r.steps.join()}
             onClick={() => show(r.steps)}
           >
             <small>
-              {names.get(r.ingredient)} · {r.kind}
+              {names.get(r.ingredient)} · {kindLabel(lang, r.kind)}
             </small>
-            {r.code} ↗
+            <b>{r.code} ↗</b>
             <small>
               {r.product || r.label}
               {r.hot9 ? " · HOT9 " + r.hot9 : ""}

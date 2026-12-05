@@ -11,40 +11,29 @@ test("bilingual search, component evidence and comparison", async ({
   );
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto("/regimens");
+  await page.goto("/regimens?role=researcher");
   await expect(page.locator("canvas").first()).toBeVisible();
-  await page.getByLabel("Search", { exact: true }).fill(baselineRegimen);
-  await page
-    .locator("aside")
-    .first()
-    .getByText(baselineRegimen)
-    .first()
-    .click();
-  await page.getByText("Pin for comparison").click();
-  await page.getByLabel("Search", { exact: true }).fill(comparisonRegimen);
-  await page
-    .locator("aside")
-    .first()
-    .getByText(comparisonRegimen)
-    .first()
-    .click();
+  await page.getByLabel("検索", { exact: true }).fill(baselineRegimen);
+  await page.locator(".results").getByText(baselineRegimen).first().click();
+  await page.getByText("比較用に固定").click();
+  await page.getByLabel("検索", { exact: true }).fill(comparisonRegimen);
+  await page.locator(".results").getByText(comparisonRegimen).first().click();
   await expect(
-    page.getByText(`Compared with ${baselineRegimen}`),
+    page.getByText(`比較対象：${baselineRegimen}`, { exact: false }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Table", exact: true }).click();
+  await page.getByRole("button", { name: "一覧表示", exact: true }).click();
   await page
     .locator(".scroll button")
-    .filter({ hasText: "Contains" })
+    .filter({ hasText: "構成薬剤" })
     .first()
     .click();
   await expect(page.getByText(/投与経路/).first()).toBeVisible();
-  await page.goto("/drugs");
+  await page.goto("/drugs?role=researcher");
   for (const q of ["Oxaliplatin", "オキサリプラチン"]) {
-    await page.getByLabel("Search", { exact: true }).fill(q);
+    await page.getByLabel("検索", { exact: true }).fill(q);
     await expect(
       page
-        .locator("aside")
-        .first()
+        .locator(".results")
         .getByText(/Oxaliplatin/i)
         .first(),
     ).toBeVisible();

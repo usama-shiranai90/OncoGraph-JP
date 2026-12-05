@@ -1,6 +1,6 @@
-# OncoGraph JP
+# OncoGraph KU
 
-OncoGraph JP is a local research tool for exploring relationships between Japanese oncology regimen publications, diagnoses, drug ingredients, and product identifiers. Graph links show their supporting evidence. Use it for research only and keep patient records out of the app.
+OncoGraph KU is a local research tool for exploring relationships between Japanese oncology regimen publications, diagnoses, drug ingredients, and product identifiers. Graph links show their supporting evidence. Use it for research only and keep patient records out of the app.
 
 ## Run and verify
 

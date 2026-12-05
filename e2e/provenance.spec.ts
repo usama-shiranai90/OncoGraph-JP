@@ -38,11 +38,11 @@ test("review evidence is readable and the graph survives table toggles", async (
 }) => {
   await page.goto("/validation");
   await page.locator("summary").first().click();
-  await expect(page.getByPlaceholder("Admin token").first()).toBeVisible();
-  await page.goto("/graph");
+  await expect(page.getByPlaceholder("管理者トークン").first()).toBeVisible();
+  await page.goto("/graph?role=researcher");
   await expect(page.locator("canvas").first()).toBeVisible();
-  await page.getByRole("button", { name: "Table", exact: true }).click();
+  await page.getByRole("button", { name: "一覧表示", exact: true }).click();
   await expect(page.locator(".scroll button").first()).toBeVisible();
-  await page.getByRole("button", { name: "Graph", exact: true }).click();
+  await page.getByRole("button", { name: "グラフ表示", exact: true }).click();
   await expect(page.locator("canvas").first()).toBeVisible();
 });

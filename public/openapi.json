@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "OncoGraph JP local API",
+    "title": "OncoGraph KU local API",
     "version": "1.0.0"
   },
   "components": {
