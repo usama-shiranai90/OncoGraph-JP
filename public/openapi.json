@@ -1,0 +1,896 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "OncoGraph JP local API",
+    "version": "1.0.0"
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/api/overview": {
+      "get": {
+        "summary": "overview",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "JSON records or operation result"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Administrative token required"
+          },
+          "404": {
+            "description": "No match"
+          },
+          "503": {
+            "description": "Database or snapshot unavailable"
+          }
+        }
+      }
+    },
+    "/api/search": {
+      "get": {
+        "summary": "search",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON records or operation result"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Administrative token required"
+          },
+          "404": {
+            "description": "No match"
+          },
+          "503": {
+            "description": "Database or snapshot unavailable"
+          }
+        }
+      }
+    },
+    "/api/entities/{id}": {
+      "get": {
+        "summary": "entities/{id}",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON records or operation result"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Administrative token required"
+          },
+          "404": {
+            "description": "No match"
+          },
+          "503": {
+            "description": "Database or snapshot unavailable"
+          }
+        }
+      }
+    },
+    "/api/graph/neighborhood": {
+      "get": {
+        "summary": "graph/neighborhood",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Nodes and edges with row evidence, truncation flag and optional path"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Administrative token required"
+          },
+          "404": {
+            "description": "No match"
+          },
+          "503": {
+            "description": "Database or snapshot unavailable"
+          }
+        }
+      }
+    },
+    "/api/graph/path": {
+      "get": {
+        "summary": "Shortest undirected route up to nine links",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "strict",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Nodes and edges with row evidence, truncation flag and optional path"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Administrative token required"
+          },
+          "404": {
+            "description": "No match"
+          },
+          "503": {
+            "description": "Database or snapshot unavailable"
+          }
+        }
+      }
+    },
+    "/api/cancers": {
+      "get": {
+        "summary": "cancers",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON records or operation result"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Administrative token required"
+          },
+          "404": {
+            "description": "No match"
+          },
+          "503": {
+            "description": "Database or snapshot unavailable"
+          }
+        }
+      }
+    },
+    "/api/regimens": {
+      "get": {
+        "summary": "regimens",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON records or operation result"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Administrative token required"
+          },
+          "404": {
+            "description": "No match"
+          },
+          "503": {
+            "description": "Database or snapshot unavailable"
+          }
+        }
+      }
+    },
+    "/api/regimens/{id}": {
+      "get": {
+        "summary": "regimens/{id}",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON records or operation result"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Administrative token required"
+          },
+          "404": {
+            "description": "No match"
+          },
+          "503": {
+            "description": "Database or snapshot unavailable"
+          }
+        }
+      }
+    },
+    "/api/drugs": {
+      "get": {
+        "summary": "drugs",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON records or operation result"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Administrative token required"
+          },
+          "404": {
+            "description": "No match"
+          },
+          "503": {
+            "description": "Database or snapshot unavailable"
+          }
+        }
+      }
+    },
+    "/api/drugs/{id}": {
+      "get": {
+        "summary": "drugs/{id}",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON records or operation result"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Administrative token required"
+          },
+          "404": {
+            "description": "No match"
+          },
+          "503": {
+            "description": "Database or snapshot unavailable"
+          }
+        }
+      }
+    },
+    "/api/codes": {
+      "get": {
+        "summary": "codes",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON records or operation result"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Administrative token required"
+          },
+          "404": {
+            "description": "No match"
+          },
+          "503": {
+            "description": "Database or snapshot unavailable"
+          }
+        }
+      }
+    },
+    "/api/sources": {
+      "get": {
+        "summary": "sources",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON records or operation result"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Administrative token required"
+          },
+          "404": {
+            "description": "No match"
+          },
+          "503": {
+            "description": "Database or snapshot unavailable"
+          }
+        }
+      }
+    },
+    "/api/validation": {
+      "get": {
+        "summary": "validation",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON records or operation result"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Administrative token required"
+          },
+          "404": {
+            "description": "No match"
+          },
+          "503": {
+            "description": "Database or snapshot unavailable"
+          }
+        }
+      }
+    },
+    "/api/export": {
+      "get": {
+        "summary": "Export neighborhood JSON",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Nodes and edges with row evidence, truncation flag and optional path"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Administrative token required"
+          },
+          "404": {
+            "description": "No match"
+          },
+          "503": {
+            "description": "Database or snapshot unavailable"
+          }
+        }
+      }
+    },
+    "/api/imports": {
+      "post": {
+        "summary": "Import the fixed local inbox pair",
+        "parameters": [],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON records or operation result"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Administrative token required"
+          },
+          "404": {
+            "description": "No match"
+          },
+          "503": {
+            "description": "Database or snapshot unavailable"
+          }
+        }
+      }
+    },
+    "/api/reviews/{id}": {
+      "patch": {
+        "summary": "reviews/{id}",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reviewer",
+                  "decision",
+                  "note"
+                ],
+                "properties": {
+                  "reviewer": {
+                    "type": "string"
+                  },
+                  "decision": {
+                    "enum": [
+                      "Accepted",
+                      "Rejected",
+                      "Pending"
+                    ]
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON records or operation result"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Administrative token required"
+          },
+          "404": {
+            "description": "No match"
+          },
+          "503": {
+            "description": "Database or snapshot unavailable"
+          }
+        }
+      }
+    },
+    "/api/graph/branches": {
+      "get": {
+        "summary": "Ingredient and identifier routes from a regimen or substance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Local evidence projection"
+          }
+        }
+      }
+    },
+    "/api/graph/chain": {
+      "get": {
+        "summary": "Evidence for an ordered route. links is a comma-separated list of up to nine edge UUIDs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "links",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Local evidence projection"
+          }
+        }
+      }
+    }
+  }
+}

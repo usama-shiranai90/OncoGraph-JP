@@ -1,0 +1,15 @@
+**
+!app/
+!app/**
+!lib/
+!lib/**
+!public/
+!public/**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.json
+!next.config.mjs
+!postcss.config.mjs
+!cli.ts
+!migration.sql

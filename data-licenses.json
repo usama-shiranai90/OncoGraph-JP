@@ -1,0 +1,112 @@
+{
+  "code": "MIT",
+  "originalSchema": "MIT",
+  "workbooks": "Authorized local use only. No redistribution grant.",
+  "sources": [
+    {
+      "url": "https://www.mhlw.go.jp/toukei/sippei/",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": "Explicit local CLI only"
+    },
+    {
+      "url": "https://www.mhlw.go.jp/toukei/sippei/dl/naiyou02.pdf",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": false
+    },
+    {
+      "url": "https://www.mhlw.go.jp/content/11120000/001439357.pdf",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": false
+    },
+    {
+      "url": "https://www.mhlw.go.jp/stf/seisakunitsuite/bunya/0000078916.html",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": "Explicit local CLI only"
+    },
+    {
+      "url": "https://www.gan.med.kyushu-u.ac.jp/medical/regimen/",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": "Explicit local CLI only"
+    },
+    {
+      "url": "https://www.pmda.go.jp/",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": false
+    },
+    {
+      "url": "https://www.pmda.go.jp/safety/info-services/medi-navi/0012.html",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": false
+    },
+    {
+      "url": "https://www.medis.or.jp/4_hyojyun/medis-master/",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": "Explicit local CLI only"
+    },
+    {
+      "url": "https://shinryohoshu.mhlw.go.jp/",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": false
+    },
+    {
+      "url": "https://atcddd.fhi.no/",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": false
+    },
+    {
+      "url": "https://www.nlm.nih.gov/research/umls/rxnorm/",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": false
+    },
+    {
+      "url": "https://www.kegg.jp/kegg/drug/drug_ja.html",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": false
+    },
+    {
+      "url": "https://www.kegg.jp/kegg/rest/rest.html",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": false
+    },
+    {
+      "url": "https://www.kegg.jp/brite/jp08301",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": false
+    },
+    {
+      "url": "https://jpfhir.jp/",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": false
+    },
+    {
+      "url": "https://loinc.org/",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": false
+    },
+    {
+      "url": "https://pubchem.ncbi.nlm.nih.gov/",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": false
+    },
+    {
+      "url": "https://ncithesaurus.nci.nih.gov/",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": false
+    },
+    {
+      "url": "https://ohdsi.github.io/TheBookOfOhdsi/",
+      "license": "Unconfirmed for redistribution",
+      "automaticAcquisition": false
+    },
+    {
+      "url": "https://www2.medis.or.jp/hcode/",
+      "license": "Review provider terms before reuse or redistribution",
+      "automaticAcquisition": "Explicit local CLI only"
+    },
+    {
+      "url": "https://rxnav.nlm.nih.gov/REST/",
+      "license": "Review provider terms before reuse or redistribution",
+      "automaticAcquisition": "Explicit local CLI only"
+    }
+  ]
+}

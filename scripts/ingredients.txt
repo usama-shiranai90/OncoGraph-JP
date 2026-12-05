@@ -1,0 +1,67 @@
+abemaciclib
+aflibercept beta
+anastrozole
+atezolizumab
+bevacizumab
+binimetinib
+cabozantinib
+capecitabine
+capivasertib
+carboplatin
+cetuximab
+cisplatin
+cyclophosphamide
+datopotamab deruxtecan
+docetaxel
+doxorubicin
+durvalumab
+encorafenib
+epirubicin
+eribulin
+everolimus
+exemestane
+fluorouracil
+folinate
+fruquintinib
+fulvestrant
+futibatinib
+gemcitabine
+goserelin
+imatinib
+ipilimumab
+irinotecan
+lanreotide
+lapatinib
+lenvatinib
+letrozole
+leuprorelin
+levofolinate
+medroxyprogesterone
+methotrexate
+nivolumab
+octreotide
+olaparib
+oxaliplatin
+paclitaxel
+palbociclib
+panitumumab
+pembrolizumab
+pemigatinib
+pertuzumab
+pimitespib
+ramucirumab
+regorafenib
+ripretinib
+sacituzumab govitecan
+sorafenib
+streptozocin
+sunitinib
+tamoxifen
+tislelizumab
+toremifene
+trastuzumab
+trastuzumab deruxtecan
+trastuzumab emtansine
+tremelimumab
+vinorelbine
+zolbetuximab

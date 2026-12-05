@@ -1,0 +1,45 @@
+{
+  "name": "oncograph-jp",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1",
+    "build": "next build --webpack",
+    "start": "next start -H 127.0.0.1",
+    "migrate": "tsx cli.ts migrate",
+    "import": "tsx cli.ts import",
+    "test": "vitest run",
+    "lint": "eslint app lib cli.ts",
+    "check": "tsc --noEmit",
+    "e2e": "playwright test",
+    "sources:fetch": "python -X utf8 scripts/acquire.py",
+    "sources:publish": "tsx scripts/publish.ts"
+  },
+  "dependencies": {
+    "@radix-ui/react-slot": "1",
+    "cytoscape": "3",
+    "drizzle-orm": "0.45",
+    "exceljs": "4",
+    "lucide-react": "0.468",
+    "next": "16",
+    "pg": "8",
+    "react": "19",
+    "react-dom": "19",
+    "zod": "4"
+  },
+  "devDependencies": {
+    "@playwright/test": "1",
+    "@tailwindcss/postcss": "4",
+    "@types/node": "22",
+    "@types/pg": "8",
+    "@types/react": "19",
+    "@types/react-dom": "19",
+    "eslint": "9",
+    "eslint-config-next": "16",
+    "prettier": "3",
+    "tailwindcss": "4",
+    "tsx": "4",
+    "typescript": "5",
+    "vitest": "3"
+  }
+}
