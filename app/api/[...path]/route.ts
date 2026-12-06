@@ -26,6 +26,49 @@ const kinds: Record<string, string> = {
   regimens: "All regimens",
   cancers: "Cancer",
 };
+// The Kyushu records that workbook regimens in a graph borrow their
+// schedule from, when a record is outside the graph, with the cancer it is
+// published under. Sent beside the graph, never in it, so these records are
+// not drawn, counted against the size limits or exported with it.
+async function linked(b: string, nodes: { id: string; kind: string }[]) {
+  const regimens = nodes.filter((n) => n.kind === "Regimen").map((n) => n.id),
+    have = new Set(nodes.map((n) => n.id));
+  if (!regimens.length) return { nodes: [], edges: [] };
+  const same = (
+    await query(
+      "select " +
+        fields +
+        " from relationships t " +
+        evidence +
+        " where t.batch=$1 and t.kind='Same page and name' and t.source=any($2)",
+      b,
+      regimens,
+    )
+  ).filter((e) => !have.has(e.target));
+  const ids = [...new Set(same.map((e) => e.target as string))];
+  if (!ids.length) return { nodes: [], edges: [] };
+  const [records, published] = await Promise.all([
+    query(
+      "select " +
+        fields +
+        " from entities t " +
+        evidence +
+        " where t.batch=$1 and t.id=any($2)",
+      b,
+      ids,
+    ),
+    query(
+      "select " +
+        fields +
+        " from relationships t " +
+        evidence +
+        " where t.batch=$1 and t.kind='Published under' and t.target=any($2)",
+      b,
+      ids,
+    ),
+  ]);
+  return { nodes: records, edges: [...same, ...published] };
+}
 export async function GET(req: Request) {
   try {
     const u = new URL(req.url),
@@ -105,7 +148,14 @@ export async function GET(req: Request) {
           b,
           path,
         );
-        return json({ nodes, edges, path, truncated: false, curated: true });
+        return json({
+          nodes,
+          edges,
+          path,
+          truncated: false,
+          curated: true,
+          linked: await linked(b, nodes),
+        });
       }
       if (sub === "path") {
         if (!p.to) return fail("Choose an endpoint");
@@ -134,7 +184,13 @@ export async function GET(req: Request) {
           b,
           result.edges,
         );
-        return json({ nodes, edges, path: result.path, truncated: false });
+        return json({
+          nodes,
+          edges,
+          path: result.path,
+          truncated: false,
+          linked: await linked(b, nodes),
+        });
       }
       const ids = new Set([p.id]),
         parent = new Map<string, string>();
@@ -186,8 +242,19 @@ export async function GET(req: Request) {
         nodes,
         edges,
         truncated,
+        linked: await linked(b, nodes),
       });
     }
+    // English names the sources give for substances: the workbook's own
+    // translation of each ingredient, then RxNorm names reached through a
+    // translation match. Kyushu PDFs print Japanese names only.
+    if (route === "names")
+      return json(
+        await query(
+          "select ja,en,'Workbook' as source from entities where batch=$1 and kind='Ingredient' and en<>'' union all select s.ja,r.ja as en,'RxNorm' as source from relationships x join entities s on s.batch=x.batch and s.id=x.source join entities r on r.batch=x.batch and r.id=x.target where x.batch=$1 and x.kind='Translation match' and r.kind='RxCUI'",
+          b,
+        ),
+      );
     if (sub && (route === "entities" || Object.hasOwn(kinds, route))) {
       const r = (
         await query(

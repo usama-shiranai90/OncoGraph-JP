@@ -18,6 +18,24 @@ These views show breast cancer (乳がん) in the English interface. The header 
 
 ![Trastuzumab products and codes in the pharmacist view](docs/screenshots/pharmacist-codes.png)
 
+## Reading regimens
+
+- **Schedule rings.** A Kyushu University Hospital record's dosing lines are drawn as a ring: one turn is one cycle and each drug has a track, with dots for injection days, diamonds for subcutaneous doses, bars for oral days, arcs for continuous infusions and an outer band for emetic risk. Days stated only in the remarks, such as prednisolone on days 2–5 or an antiemetic, are dashed. A G-CSF named in the remarks shows as "+G-CSF" in the centre of the ring and as a dot on the map. A workbook regimen borrows the ring of the Kyushu record linked to it by an inferred same-page-and-name match, faded and with a dashed band. Point at a regimen on the map to see its ring enlarged; the Rings button turns them off.
+- **Drug-combination lattice.** The Lattice button groups a cancer's Kyushu records by the drugs their dosing lists, ordered by number of drugs, with arrows from a combination to those that add drugs to it. It can be zoomed, fitted to the window and filtered by drug, and it is part of the address (`?view=lattice`).
+- **Comparison.** Pin a regimen and open another: the drawer compares their drugs, cycles, emetic risk and schedules, including drugs named only in remarks.
+- **English names.** Kyushu PDFs print Japanese drug names only. In English, names come from the workbook, from RxNorm or, failing both, from OncoGraph's own list. Names from that list are underlined with dots and should be checked before use.
+
+## Moving around
+
+Each recentre, traced path and product route is a browser history entry. Back, Forward, the trail under the search box and a reload all restore the view as it was left: what was loaded, selected and open, the drawer tab and scroll position, and the map's pan and zoom. On the sources, validation and overview pages, the Map link returns to the last map view. Drag the drawer's left edge to resize it (double-click to reset), or use the widen button; the width is remembered.
+
+## Known limits
+
+- Remarks are read with a fixed list of drug names and phrasings. Anything else is shown under "Remarks as printed" and not drawn.
+- No current record has repaired or partly unreadable dosing (the "!" card warning) or more than nine records in one lattice card ("+n"). Both are covered by unit tests with sample data only.
+- Breast cancer's lattice is about 2,500 px tall at full size; zoom out or fit it to see it whole.
+- The view history lives in the tab's session storage, so a new tab starts fresh.
+
 ## Run and verify
 
 From the project directory, use Node.js 24 and Docker Compose.

@@ -133,28 +133,35 @@ export function build(
     cap: (kind: string) => number;
     keep?: Set<string>;
     path?: string[];
+    // An image drawn at the left of a card, such as a schedule ring. The
+    // label narrows to make room for it.
+    glyph?: (n: Point) => string | undefined;
   },
 ): Built {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const els: ElementDefinition[] = [];
-  const nodeEl = (
-    n: Point,
-    pos: { x: number; y: number },
-    parent?: string,
-  ) => ({
-    group: "nodes" as const,
-    data: {
-      id: n.id,
-      parent,
-      label: n.id === root ? label(n, o.lang, 13, 2) : label(n, o.lang),
-      color: colorOf(n.kind),
-    },
-    position: pos,
-    classes:
-      "item" +
-      (n.id === root ? " root" : "") +
-      (uncertain(n.status) ? " weak" : ""),
-  });
+  const nodeEl = (n: Point, pos: { x: number; y: number }, parent?: string) => {
+    const glyph = n.id === root ? undefined : o.glyph?.(n);
+    return {
+      group: "nodes" as const,
+      data: {
+        id: n.id,
+        parent,
+        label:
+          n.id === root
+            ? label(n, o.lang, 13, 2)
+            : label(n, o.lang, glyph ? 10 : 13),
+        color: colorOf(n.kind),
+        ...(glyph ? { glyph } : {}),
+      },
+      position: pos,
+      classes:
+        "item" +
+        (n.id === root ? " root" : "") +
+        (uncertain(n.status) ? " weak" : "") +
+        (glyph ? " glyph" : ""),
+    };
+  };
   if (o.path) {
     // Trace: a readable snake, three per row, every link labelled.
     o.path.forEach((id, i) => {

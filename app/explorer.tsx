@@ -10,6 +10,7 @@ import cytoscape from "cytoscape";
 import Link from "next/link";
 import {
   ArrowLeft,
+  ArrowRight,
   BookOpen,
   Download,
   FlaskConical,
@@ -28,9 +29,29 @@ import {
   X as Close,
   Crosshair,
   Pin,
+  CircleDot,
+  Workflow,
+  PanelRightOpen,
+  PanelRightClose,
+  ChevronRight,
+  History,
 } from "lucide-react";
 import { Button } from "./button";
 import { Crosswalk } from "./crosswalk";
+import {
+  RingPeek,
+  ScheduleCard,
+  ScheduleDiff,
+  DrugName,
+  type Names,
+} from "./fingerprint";
+import { LatticePanel, LatticeView } from "./lattice";
+import { glyphUri, scheduleOf, type Found } from "./ring";
+import { idFromUrl, lastMap, useHistoryNav } from "./history";
+import { latticeOf } from "../lib/lattice";
+import { nameIndex, type NameRow } from "../lib/names";
+import { compareDrugs, type Drug } from "../lib/compare";
+import { crumbs, PAGES, type Entry, type Snapshot, type Src } from "../lib/nav";
 import {
   build,
   colorOf,
@@ -82,7 +103,29 @@ type Graph = {
   nodes: Item[];
   edges: Item[];
   truncated: boolean;
+  // Kyushu records that workbook regimens in the graph take their schedule
+  // from, sent beside the graph so they are never drawn or exported.
+  linked?: { nodes: Item[]; edges: Item[] };
 };
+const mergeById = (a: Item[], b: Item[]) =>
+  Array.from(new Map([...a, ...b].map((x) => [x.id, x])).values());
+// The graph with its linked records, for reading schedules and cancers.
+const netOf = (g: Graph) =>
+  g.linked
+    ? {
+        nodes: [...g.nodes, ...g.linked.nodes],
+        edges: [...g.edges, ...g.linked.edges],
+      }
+    : g;
+const mergeGraphs = (a: Graph, b: Graph): Graph => ({
+  nodes: mergeById(a.nodes, b.nodes),
+  edges: mergeById(a.edges, b.edges),
+  truncated: a.truncated || b.truncated,
+  linked: {
+    nodes: mergeById(a.linked?.nodes || [], b.linked?.nodes || []),
+    edges: mergeById(a.linked?.edges || [], b.linked?.edges || []),
+  },
+});
 type Stats = {
   counts: { kind: string; count: number }[];
   report: Record<string, number>;
@@ -180,14 +223,40 @@ function storedRole(): Role {
 }
 const storedLang = (): Lang =>
   localStorage.getItem("oncograph.lang") === "en" ? "en" : "ja";
-function save(key: string, value: string) {
-  localStorage.setItem("oncograph." + key, value);
+function save(key: string, value: string | null) {
+  if (value === null) localStorage.removeItem("oncograph." + key);
+  else localStorage.setItem("oncograph." + key, value);
   if (key === "role" && location.search.includes("role=")) {
     const u = new URL(location.href);
     u.searchParams.delete("role");
-    history.replaceState(null, "", u);
+    // Keep the entry's state: it holds the key its stored view is under.
+    history.replaceState(history.state, "", u);
   }
   prefs.dispatchEvent(new Event("change"));
+}
+const storedRings = () => localStorage.getItem("oncograph.rings") !== "0";
+// Drawer width in pixels, or 0 for the default.
+const storedWidth = () => Number(localStorage.getItem("oncograph.drawer")) || 0;
+// The lattice is part of the URL (?view=lattice), so a reload, Back or a
+// shared link keeps it.
+const urlEvents = new EventTarget();
+const subscribeUrl = (cb: () => void) => {
+  urlEvents.addEventListener("change", cb);
+  window.addEventListener("popstate", cb);
+  return () => {
+    urlEvents.removeEventListener("change", cb);
+    window.removeEventListener("popstate", cb);
+  };
+};
+const urlLattice = () =>
+  new URLSearchParams(location.search).get("view") === "lattice";
+// The pinned regimen lasts for the tab, across pages and reloads.
+const PIN = "oncograph.pin";
+function pinStore(id: string | null) {
+  try {
+    if (id) sessionStorage.setItem(PIN, id);
+    else sessionStorage.removeItem(PIN);
+  } catch {}
 }
 const isUrl = (v: string) => /^https?:\/\/\S+$/.test(v);
 
@@ -404,7 +473,11 @@ export default function Explorer({
       subscribe,
       () => true,
       () => false,
-    );
+    ),
+    rings = useSyncExternalStore(subscribe, storedRings, () => true),
+    width = useSyncExternalStore(subscribe, storedWidth, () => 0),
+    latticeOn = useSyncExternalStore(subscribeUrl, urlLattice, () => false),
+    mapHref = useSyncExternalStore(subscribe, lastMap, () => "/graph");
   const [q, Q] = useState(""),
     [kind, K] = useState(""),
     [status, S] = useState(""),
@@ -420,10 +493,15 @@ export default function Explorer({
     [error, E] = useState(""),
     [tick, H] = useState(0),
     [pin, P] = useState<Graph>(),
+    // The cancer graph the lattice is drawn from when a regimen is in view.
+    [latticeSource, LatticeSource] = useState<{ id: string; graph: Graph }>(),
     [targetMode, Target] = useState(false),
     [strict, Strict] = useState(false),
-    [trail, Trail] = useState<string[]>([]),
-    [reload, Reload] = useState(0),
+    // What the map shows for its root: neighbourhood, path or product route.
+    [src, Src] = useState<Src>({ t: "n" }),
+    [names, Names] = useState<Names>(),
+    // A regimen's ring shown large while the pointer is over it on the map.
+    [peek, Peek] = useState<{ id: string; x: number; y: number } | null>(null),
     [busy, Busy] = useState(false),
     [expanded, setExpanded] = useState<Set<string>>(new Set()),
     [off, Off] = useState<Set<string>>(new Set()),
@@ -443,8 +521,20 @@ export default function Explorer({
   const request = useRef(0),
     canvas = useRef<HTMLDivElement>(null),
     cy = useRef<cytoscape.Core | null>(null),
-    box = useRef<HTMLDivElement>(null);
-  const special = ["sources", "validation", "overview"].includes(section);
+    box = useRef<HTMLDivElement>(null),
+    side = useRef<HTMLDivElement>(null),
+    shell = useRef<HTMLElement>(null),
+    rootNow = useRef(root),
+    // Neighbourhoods added with "Add neighbours", the map's pan and zoom,
+    // and the view to put back once a stored view's graph is drawn.
+    grown = useRef<string[]>([]),
+    lastView = useRef<Snapshot["viewport"]>(undefined),
+    restoreView = useRef<Snapshot["viewport"]>(undefined),
+    restoreScroll = useRef<number | undefined>(undefined),
+    // A stored view still being put back: what to keep if it is left
+    // before it is drawn, rather than the half-loaded view.
+    pending = useRef<Snapshot | null>(null);
+  const special = PAGES.includes(section);
   const tr = (k: Parameters<typeof t>[1]) => t(lang, k);
 
   useEffect(() => {
@@ -466,7 +556,34 @@ export default function Explorer({
     read("overview")
       .then(T)
       .catch((e) => E(e.message));
+    // English drug names the sources give; the PDFs print Japanese only.
+    read("names")
+      .then((rows: NameRow[]) => Names(nameIndex(rows)))
+      .catch(() => {});
   }, []);
+  useEffect(() => {
+    rootNow.current = root;
+  });
+  // The pinned regimen comes back after a reload or another page.
+  useEffect(() => {
+    if (special) return;
+    let id: string | null = null;
+    try {
+      id = sessionStorage.getItem(PIN);
+    } catch {}
+    if (!id) return;
+    let live = true;
+    readGraph("graph/neighborhood?id=" + id + "&depth=1", () => {})
+      .then((g) => {
+        const x = g.nodes.find((n) => n.id === id);
+        if (live && x)
+          P({ ...g, nodes: [x, ...g.nodes.filter((n) => n.id !== id)] });
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [special]);
   const listKind = kind || (q ? "" : sectionKind[section] || cfg.start);
   useEffect(() => {
     let live = true;
@@ -498,62 +615,70 @@ export default function Explorer({
       clearTimeout(timer);
     };
   }, [q, listKind, status, offset, section, tick, special]);
-  // Start picker: the role's entry list (cancers, drugs or regimens).
-  useEffect(() => {
-    if (special || root || !ready) return;
-    const k = sectionKind[section] || cfg.start;
-    read(
-      (section === "codes" ? "codes" : "search") +
-        "?" +
-        new URLSearchParams({
-          kind: section === "codes" ? "" : k,
-          limit: "100",
-        }),
-    )
-      .then((v: Item[]) => {
-        Starts(v);
-        // Researchers land straight on a record, as before.
-        if (cfg.research && v[0]) {
-          Drawer(true);
-          setLoad({ step: "fetch", what: v[0].ja, bytes: 0 });
-          R((p) => p || v[0].id);
-          A((p) => p || v[0].id);
-        }
-      })
-      .catch((e) => E(e.message));
-  }, [special, root, ready, section, cfg]);
-  useEffect(() => {
-    if (!root) return;
-    let live = true;
-    request.current++;
-    readGraph("graph/neighborhood?id=" + root + "&depth=" + depth, (b) => {
-      if (live) setLoad((l) => l && { ...l, bytes: b });
-    })
-      .then((v) => {
-        if (live) {
-          // A fresh object so a cached result still redraws the map.
-          G({ ...v });
-          E("");
-          setLoad(drawn(v));
-        }
-      })
-      .catch((e) => {
-        if (live) {
-          E(e.message);
-          setLoad(null);
-        }
+  // The one way a graph is loaded: a record's neighbourhood with any
+  // neighbourhoods added to it, a traced path, or a product route.
+  async function show(o: {
+    root: string;
+    src: Src;
+    depth: number;
+    grown?: string[];
+    what: string;
+  }) {
+    const v = ++request.current;
+    setLoad({ step: "fetch", what: o.what, bytes: 0 });
+    const url =
+      o.src.t === "path"
+        ? "graph/path?id=" +
+          o.root +
+          "&to=" +
+          o.src.to +
+          "&strict=" +
+          Number(o.src.strict)
+        : o.src.t === "chain"
+          ? "graph/chain?id=" + o.root + "&links=" + o.src.links.join(",")
+          : "graph/neighborhood?id=" + o.root + "&depth=" + o.depth;
+    const extra = o.src.t === "n" ? o.grown || [] : [];
+    try {
+      let g = await readGraph(url, (b) => {
+        if (v === request.current) setLoad((l) => l && { ...l, bytes: b });
       });
-    return () => {
-      live = false;
-    };
-  }, [root, depth, reload]);
+      for (const id of extra)
+        g = mergeGraphs(
+          g,
+          await readGraph("graph/neighborhood?id=" + id, () => {}),
+        );
+      if (v !== request.current) return;
+      grown.current = extra;
+      // A fresh object so a cached result still redraws the map.
+      G({ ...g });
+      E("");
+      setLoad(drawn(g));
+      const r = g.nodes.find((n) => n.id === o.root),
+        to = o.src.t === "path" ? o.src.to : "";
+      const t = to && g.nodes.find((n) => n.id === to);
+      if (r)
+        nav.label({
+          ja: r.ja,
+          en: r.en || r.ja,
+          ...(t ? { toJa: t.ja, toEn: t.en || t.ja } : {}),
+          ...(o.src.t === "chain" ? { mode: "chain" as const } : {}),
+        });
+      requestAnimationFrame(() => {
+        if (restoreScroll.current !== undefined && side.current)
+          side.current.scrollTop = restoreScroll.current;
+        restoreScroll.current = undefined;
+        pending.current = null;
+      });
+    } catch (e) {
+      if (v === request.current) {
+        E(String(e).replace(/^Error: /, ""));
+        setLoad(null);
+      }
+    }
+  }
 
   const node = (id: string) => graph?.nodes.find((n) => n.id === id);
   const group = selected.startsWith("grp:") ? selected.slice(4) : "";
-  const current =
-    node(selected) ||
-    graph?.edges.find((e) => e.id === selected) ||
-    (group ? undefined : node(root));
   const visible = (k: string) =>
     !off.has(k) && (!cfg.kinds || cfg.kinds.includes(k));
 
@@ -565,6 +690,9 @@ export default function Explorer({
     return x ? name(x, lang) : "";
   };
   const fetching = (what: string) => setLoad({ step: "fetch", what, bytes: 0 });
+  // Adds a record's neighbours to the map, or traces a path to it. A path
+  // is fetched before it becomes a history entry, so a failed trace leaves
+  // the view as it was.
   async function connect(id: string, expand = false) {
     const version = ++request.current;
     Busy(true);
@@ -588,30 +716,24 @@ export default function Explorer({
         },
       );
       if (version !== request.current) return;
-      if (expand && graph) {
-        const merge = (a: Item[], b: Item[]) =>
-          Array.from(new Map([...a, ...b].map((x) => [x.id, x])).values());
-        const nodes = merge(graph.nodes, next.nodes);
-        if (nodes.length > 180)
-          throw Error(
-            lang === "ja"
-              ? "表示が混み合うため、この項目を中心に表示し直してください。"
-              : "Recenter on this record to keep the map readable.",
-          );
-        const merged = {
-          nodes,
-          edges: merge(graph.edges, next.edges),
-          truncated: graph.truncated || next.truncated,
-        };
-        G(merged);
-        setLoad(drawn(merged));
-        // Make the new neighbours visible at once.
-        pinIds(next.nodes.map((n) => n.id));
-        Around(next.nodes.map((n) => n.id));
-      } else {
-        G({ ...next });
-        setLoad(drawn(next));
+      if (!expand || !graph) {
+        Busy(false);
+        go(root, { t: "path", to: id, strict });
+        return;
       }
+      const merged = mergeGraphs(graph, next);
+      if (merged.nodes.length > 180)
+        throw Error(
+          lang === "ja"
+            ? "表示が混み合うため、この項目を中心に表示し直してください。"
+            : "Recenter on this record to keep the map readable.",
+        );
+      if (src.t === "n") grown.current = [...grown.current, id];
+      G(merged);
+      setLoad(drawn(merged));
+      // Make the new neighbours visible at once.
+      pinIds(next.nodes.map((n) => n.id));
+      Around(next.nodes.map((n) => n.id));
       A(id);
       Drawer(true);
       Target(false);
@@ -636,11 +758,8 @@ export default function Explorer({
         () => {},
       );
       if (request.current !== v) return;
-      G({ ...result });
-      setLoad(drawn(result));
-      A(result.path!.at(-1)!);
-      V(false);
-      Target(false);
+      Busy(false);
+      go(root, { t: "chain", links: steps }, result.path!.at(-1)!);
     } catch (e) {
       if (request.current === v) {
         E(String(e));
@@ -650,37 +769,231 @@ export default function Explorer({
       if (request.current === v) Busy(false);
     }
   }
-  function reset() {
+  // Reloads the root's neighbourhood in the current history entry, such as
+  // after a change of depth.
+  function reset(d = depth) {
+    pending.current = null;
     Busy(false);
-    fetching(nameOf(root));
-    Reload((v) => v + 1);
     A(root);
     Target(false);
     E("");
+    Src({ t: "n" });
+    show({ root, src: { t: "n" }, depth: d, what: nameOf(root) });
   }
-  function focus(id: string, back = false) {
+  // A new view in a new history entry: a recentre, a traced path or a
+  // product route. The view being left is saved first, so Back restores it.
+  function go(id: string, next: Src = { t: "n" }, select?: string) {
+    const r =
+      node(id) ||
+      items.find((n) => n.id === id) ||
+      starts.find((n) => n.id === id);
+    nav.go(
+      { root: id, ja: r?.ja || "", en: r?.en || r?.ja || "" },
+      "/" + (special ? "graph" : section) + "/" + id + location.search,
+    );
+    pending.current = null;
+    restoreView.current = undefined;
+    restoreScroll.current = 0;
     Busy(false);
     Open(false);
     Drawer(true);
     Tab("summary");
-    if (id !== root && !back) Trail((t) => [...t, root].filter(Boolean));
-    if (id === root) reset();
     Target(false);
-    if (id !== root) {
-      G(undefined);
-      fetching(nameOf(id));
-    }
+    Peek(null);
+    E("");
+    if (id !== root) G(undefined);
+    if (next.t !== "n") V(false);
     setExpanded(new Set());
     Keep(new Set());
     Around([]);
+    F("");
+    R(id);
+    A(select || (next.t === "path" ? next.to : id));
+    Src(next);
+    show({
+      root: id,
+      src: next,
+      depth,
+      what:
+        next.t === "path"
+          ? (lang === "ja" ? "経路：" : "Route: ") +
+            nameOf(id) +
+            " → " +
+            nameOf(next.to)
+          : next.t === "chain"
+            ? lang === "ja"
+              ? "製品・コードの経路"
+              : "Product and code route"
+            : nameOf(id),
+    });
+  }
+  // Leaving a traced path or product route returns to the view it was
+  // started from: Back, when that is the step before; else the record's map.
+  function exitTrace() {
+    const prev = nav.stack.entries[nav.stack.at - 1];
+    if (prev && prev.root === root && !prev.mode && !prev.toJa && !prev.page)
+      history.back();
+    else go(root);
+  }
+  function focus(id: string) {
+    if (id === root && src.t === "n") {
+      A(id);
+      Drawer(true);
+      Open(false);
+      return;
+    }
+    go(id);
+  }
+  // Opens a record in the current history entry, with nothing stored.
+  function start(id: string, what = nameOf(id)) {
+    pending.current = null;
+    restoreView.current = undefined;
+    restoreScroll.current = undefined;
+    if (id !== root) G(undefined);
     R(id);
     A(id);
-    window.history.replaceState(
-      null,
-      "",
-      "/" + (special ? "graph" : section) + "/" + id + location.search,
-    );
+    Src({ t: "n" });
+    Drawer(true);
+    Tab("summary");
+    show({ root: id, src: { t: "n" }, depth, what });
   }
+  // Puts a stored view back: what was loaded, selected, opened and where
+  // the map and drawer were scrolled.
+  function apply(s: Snapshot) {
+    pending.current = s;
+    restoreView.current = s.viewport;
+    restoreScroll.current = s.scroll;
+    if (s.root !== root) G(undefined);
+    Busy(false);
+    Open(false);
+    Target(false);
+    Around([]);
+    Peek(null);
+    E("");
+    R(s.root);
+    D(s.depth);
+    Src(s.src);
+    A(s.selected);
+    Tab(s.tab);
+    Drawer(s.drawer);
+    F(s.filter);
+    setExpanded(new Set(s.expanded));
+    Off(new Set(s.off));
+    Keep(new Set(s.keep));
+    V(s.view === "list");
+    show({
+      root: s.root,
+      src: s.src,
+      depth: s.depth,
+      grown: s.grown,
+      what: nameOf(s.root),
+    });
+  }
+  // Back to an entry with no record: the start picker.
+  function home() {
+    request.current++;
+    pending.current = null;
+    restoreView.current = undefined;
+    restoreScroll.current = undefined;
+    grown.current = [];
+    setLoad(null);
+    Busy(false);
+    Open(false);
+    Target(false);
+    Peek(null);
+    E("");
+    V(false);
+    G(undefined);
+    R("");
+    A("");
+    Src({ t: "n" });
+    Drawer(false);
+    Tab("summary");
+    F("");
+    setExpanded(new Set());
+    Keep(new Set());
+    Around([]);
+  }
+  // The view now, for history: read when it is being left.
+  function capture(): Snapshot | null {
+    if (!root || special) return null;
+    if (pending.current) return pending.current;
+    const c = cy.current;
+    const viewport =
+      c && graph
+        ? {
+            root,
+            nodes: graph.nodes.length,
+            zoom: c.zoom(),
+            x: c.pan().x,
+            y: c.pan().y,
+          }
+        : lastView.current?.root === root
+          ? lastView.current
+          : undefined;
+    return {
+      root,
+      src,
+      depth,
+      grown: grown.current,
+      selected,
+      tab,
+      drawer,
+      expanded: [...expanded],
+      off: [...off],
+      keep: [...keep],
+      filter,
+      view: table ? "list" : latticeOn ? "lattice" : "map",
+      ...(viewport ? { viewport } : {}),
+      ...(side.current ? { scroll: side.current.scrollTop } : {}),
+    };
+  }
+  const nav = useHistoryNav({
+    page: special ? section : "",
+    capture,
+    apply,
+    start,
+    home,
+  });
+  // Start picker: the role's entry list (cancers, drugs or regimens).
+  useEffect(() => {
+    if (special || root || !ready) return;
+    const k = sectionKind[section] || cfg.start;
+    read(
+      (section === "codes" ? "codes" : "search") +
+        "?" +
+        new URLSearchParams({
+          kind: section === "codes" ? "" : k,
+          limit: "100",
+        }),
+    )
+      .then((v: Item[]) => {
+        Starts(v);
+        // Researchers land straight on a record, as before.
+        if (cfg.research && v[0] && !rootNow.current) {
+          start(v[0].id, v[0].ja);
+          nav.stamp({ root: v[0].id, ja: v[0].ja, en: v[0].en || v[0].ja });
+        }
+      })
+      .catch((e) => E(e.message));
+    // start and nav are read when the list arrives, not as triggers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [special, root, ready, section, cfg]);
+  // Keeps the current step in view when the trail is wider than its bar,
+  // fading the edge it is scrolled past.
+  const crumbBar = useRef<HTMLElement>(null);
+  const fadeCrumbs = (el: HTMLElement) =>
+    el.classList.toggle("scrolled", el.scrollLeft > 2);
+  useEffect(() => {
+    const el = crumbBar.current,
+      now = el?.querySelector<HTMLElement>(".now");
+    if (!el || !now) return;
+    el.scrollLeft = Math.max(
+      0,
+      now.offsetLeft + now.offsetWidth - el.clientWidth + 6,
+    );
+    fadeCrumbs(el);
+  }, [nav.stack, lang]);
   function choose(id: string) {
     // Select a record already in the map; reveal its group if collapsed.
     const n = node(id);
@@ -695,6 +1008,18 @@ export default function Explorer({
     Drawer(true);
   }
 
+  // Regimens in view whose dosing can be drawn as a ring. A workbook
+  // regimen borrows it from its linked Kyushu record, in view or not.
+  const schedules = useMemo(() => {
+    const m = new Map<string, Found>();
+    if (!graph) return m;
+    const net = netOf(graph);
+    for (const n of graph.nodes) {
+      const f = scheduleOf(n, net);
+      if (f) m.set(n.id, f);
+    }
+    return m;
+  }, [graph]);
   const built = useMemo(
     () =>
       graph
@@ -705,14 +1030,161 @@ export default function Explorer({
             cap: (k) => (!cfg.focus || cfg.focus.includes(k) ? CAP : 4),
             keep,
             path: graph.path,
+            glyph: rings
+              ? (n) => {
+                  const f = schedules.get(n.id);
+                  return f && glyphUri(f);
+                }
+              : undefined,
           })
         : undefined,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [graph, root, lang, expanded, off, role, keep],
+    [graph, root, lang, expanded, off, role, keep, rings, schedules],
   );
 
+  // The regimen lattice arranges one cancer's Kyushu records, so it needs
+  // that cancer: the record in view if it is one, else a cancer the record
+  // is published under. A record can be published under several; the one
+  // the reader came from wins, then one the workbook lists a regimen under.
+  const cameFrom = nav.stack.entries[nav.stack.at - 1]?.root;
+  const cancerId = useMemo(() => {
+    const r = graph?.nodes.find((n) => n.id === root);
+    if (!graph || !r || graph.path) return undefined;
+    if (r.kind === "Cancer") return r.id;
+    const net = netOf(graph);
+    const record =
+      r.kind === "Hospital regimen"
+        ? r.id
+        : r.kind === "Regimen"
+          ? schedules.get(r.id)?.from.id
+          : undefined;
+    if (!record && r.kind !== "Regimen") return undefined;
+    // The source of "Published under" is always a cancer.
+    const options = net.edges
+      .filter((e) => e.kind === "Published under" && e.target === record)
+      .map((e) => e.source);
+    const listed = graph.edges
+      .filter(
+        (e) =>
+          e.kind === "Listed under" &&
+          e.target === r.id &&
+          graph.nodes.some((n) => n.id === e.source && n.kind === "Cancer"),
+      )
+      .map((e) => e.source);
+    return (
+      [latticeSource?.id, cameFrom, ...listed].find(
+        (c) => c && options.includes(c),
+      ) ||
+      options[0] ||
+      listed[0]
+    );
+  }, [graph, root, schedules, latticeSource?.id, cameFrom]);
+  // A cancer in view at depth 1 already holds every record; otherwise the
+  // cancer's own first-level graph is read (and cached like any other).
+  const ownLattice = cancerId === root && depth === 1;
   useEffect(() => {
-    if (!canvas.current || !built || table) return;
+    if (!latticeOn || !cancerId || ownLattice || latticeSource?.id === cancerId)
+      return;
+    let live = true;
+    readGraph("graph/neighborhood?id=" + cancerId + "&depth=1", () => {})
+      .then((v) => {
+        if (live) LatticeSource({ id: cancerId, graph: v });
+      })
+      .catch((e) => {
+        if (live) {
+          E(e.message);
+          setLoad(null);
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [latticeOn, cancerId, ownLattice, latticeSource?.id]);
+  const latticeData = useMemo(() => {
+    if (!latticeOn || !cancerId) return undefined;
+    const g = ownLattice
+      ? graph
+      : latticeSource?.id === cancerId
+        ? latticeSource.graph
+        : undefined;
+    if (!g) return undefined;
+    const byId = new Map(g.nodes.map((n) => [n.id, n])),
+      records = new Map<string, Found>(),
+      seen = new Set<string>();
+    let skipped = 0;
+    for (const e of g.edges) {
+      const n = byId.get(e.target);
+      if (
+        e.kind !== "Published under" ||
+        e.source !== cancerId ||
+        n?.kind !== "Hospital regimen" ||
+        seen.has(n.id)
+      )
+        continue;
+      seen.add(n.id);
+      const f = scheduleOf(n);
+      if (f) records.set(n.id, f);
+      else skipped++;
+    }
+    return {
+      lattice: latticeOf(
+        [...records].map(([id, f]) => ({ id, schedule: f.schedule })),
+      ),
+      records,
+      skipped,
+      truncated: g.truncated,
+      cancer: byId.get(cancerId),
+    };
+  }, [latticeOn, cancerId, ownLattice, graph, latticeSource]);
+  const showLattice = latticeOn && !table && !!cancerId;
+  // The record in view and the combination it belongs to. A workbook
+  // regimen stands at the place of the Kyushu record it borrows a ring from.
+  const latticeRecord = schedules.get(root)?.from.id;
+  const latticeFocus = latticeRecord
+    ? latticeData?.lattice.setOf.get(latticeRecord)
+    : undefined;
+  const rootKind = graph?.nodes.find((n) => n.id === root)?.kind;
+  const latticeNotes = latticeData && {
+    truncated: latticeData.truncated,
+    skipped: latticeData.skipped,
+    missing:
+      latticeFocus ||
+      (rootKind !== "Regimen" && rootKind !== "Hospital regimen")
+        ? undefined
+        : rootKind === "Regimen"
+          ? ("regimen" as const)
+          : ("record" as const),
+    borrowed:
+      rootKind === "Regimen" && latticeFocus
+        ? schedules.get(root)?.from.ja
+        : undefined,
+  };
+  // The map clears the loader once drawn; the lattice does it here.
+  useEffect(() => {
+    if (!showLattice || !latticeData || load?.step !== "draw") return;
+    const done = setTimeout(() => setLoad(null), 60);
+    return () => clearTimeout(done);
+  }, [showLattice, latticeData, load]);
+  // A combination picked in the lattice: "lat:" + its set key.
+  const latSet =
+    showLattice && selected.startsWith("lat:") ? selected.slice(4) : "";
+  const current =
+    node(selected) ||
+    graph?.edges.find((e) => e.id === selected) ||
+    (group || latSet ? undefined : node(root));
+  // The lattice is a URL parameter of the current entry.
+  function lattice(on: boolean) {
+    const u = new URL(location.href);
+    if (on) u.searchParams.set("view", "lattice");
+    else u.searchParams.delete("view");
+    nav.replace(u.pathname + u.search + u.hash);
+    urlEvents.dispatchEvent(new Event("change"));
+    if (on) V(false);
+    if (selected.startsWith("lat:")) A(root);
+  }
+
+  useEffect(() => {
+    if (!canvas.current || !built || table || showLattice) return;
     const c = cytoscape({
       container: canvas.current,
       elements: built.elements,
@@ -751,6 +1223,21 @@ export default function Explorer({
         {
           selector: "node.item.weak",
           style: { "border-style": "dashed" },
+        },
+        {
+          // The schedule ring sits at the card's left edge.
+          selector: "node.item.glyph",
+          style: {
+            "background-image": "data(glyph)",
+            "background-fit": "none",
+            "background-width": "40px",
+            "background-height": "40px",
+            "background-position-x": "5px",
+            "background-position-y": "50%",
+            "text-margin-x": 21,
+            "text-max-width": "136px",
+            "font-size": 12,
+          } as never,
         },
         {
           selector: "node.root",
@@ -945,13 +1432,47 @@ export default function Explorer({
     c.on("dbltap", "node.item", (e) => {
       if (e.target.id() !== root) connect(e.target.id(), true);
     });
-    c.on("mouseover", "node.item", (e) => spot(e.target));
+    // A regimen's ring, large, beside the card under the pointer: the map
+    // glyph is too small to read its day marks.
+    const peekAt = (n: cytoscape.NodeSingular) => {
+      if (!rings || !schedules.has(n.id())) return Peek(null);
+      const bb = n.renderedBoundingBox(),
+        W = 240,
+        H = 292;
+      Peek({
+        id: n.id(),
+        x: Math.max(8, Math.min(c.width() - W - 8, bb.x1 + bb.w / 2 - W / 2)),
+        y:
+          bb.y1 - H - 10 >= 8
+            ? bb.y1 - H - 10
+            : Math.max(8, Math.min(c.height() - H - 8, bb.y2 + 10)),
+      });
+    };
+    c.on("mouseover", "node.item", (e) => {
+      spot(e.target);
+      peekAt(e.target);
+    });
     c.on("mouseout", "node.item", () => {
       const s = c.$("node.item:selected");
       spot(s.nonempty() ? s[0] : undefined);
+      Peek(null);
     });
     c.on("tap", (e) => {
       if (e.target === c) spot();
+      Peek(null);
+    });
+    // Pan and zoom, kept for history.
+    const keepView = () =>
+      (lastView.current = {
+        root,
+        nodes: graph?.nodes.length ?? 0,
+        zoom: c.zoom(),
+        x: c.pan().x,
+        y: c.pan().y,
+      });
+    c.on("viewport", () => {
+      Peek(null);
+      keepView();
     });
     // Fit the whole map, but never below a readable zoom. When it cannot
     // fit, start at the left edge on the root's row so the flow reads on.
@@ -1019,11 +1540,23 @@ export default function Explorer({
         }
       } else fit();
     };
-    view();
+    // A stored view puts back its pan and zoom, on the graph it was taken on.
+    const saved = restoreView.current;
+    if (
+      saved &&
+      saved.root === root &&
+      saved.nodes === (graph?.nodes.length ?? -1)
+    ) {
+      restoreView.current = undefined;
+      c.viewport({ zoom: saved.zoom, pan: { x: saved.x, y: saved.y } });
+      touched = true;
+    } else view();
+    keepView();
     // Re-fit once layout has settled, then drop the loader. A timer, not
     // only a frame, so a background tab never keeps the loader up.
     const frame = requestAnimationFrame(() => {
       if (!touched) view();
+      keepView();
     });
     const done = setTimeout(() => setLoad(null), 60);
     const ob = new ResizeObserver(() => {
@@ -1042,7 +1575,7 @@ export default function Explorer({
       cy.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [built, table]);
+  }, [built, table, showLattice]);
   // Keep the map selection in step with the drawer.
   useEffect(() => {
     const c = cy.current;
@@ -1093,6 +1626,9 @@ export default function Explorer({
       .map((e) => g.nodes.find((n) => n.id === e.target)!)
       .filter(Boolean);
   const pinned = pin?.nodes[0];
+  const comparable = (k?: string) =>
+    k === "Regimen" || k === "Hospital regimen";
+  const pinnedSchedule = pin && pinned ? scheduleOf(pinned, netOf(pin)) : null;
   const match = (n: Item) =>
     !filter ||
     [n.ja, n.en, n.code]
@@ -1146,7 +1682,10 @@ export default function Explorer({
         })}
       </div>
       <nav>
-        <Link className={!special ? "active" : ""} href="/graph">
+        <Link
+          className={!special ? "active" : ""}
+          href={special ? mapHref : "/graph"}
+        >
           {tr("map")}
         </Link>
         {(cfg.research || special) &&
@@ -1283,167 +1822,329 @@ export default function Explorer({
         graph!.nodes.filter((n) => n.kind === k).length > 1,
     )
     .sort((a, b) => a.localeCompare(b));
+  // Recent views as breadcrumbs, each a step through browser history.
+  const trail = crumbs(nav.stack, 5);
+  const crumbName = (c: Entry) => {
+    if (!c.root) return lang === "ja" ? "スタート" : "Start";
+    const base = (lang === "ja" ? c.ja : c.en) || "…";
+    if (c.mode === "chain")
+      return base + " → " + (lang === "ja" ? "製品・コード" : "products");
+    return c.toJa ? base + " → " + (lang === "ja" ? c.toJa : c.toEn) : base;
+  };
+  // Where the drawer is: the record in view, then what is selected in it.
+  const rootNode = node(root);
+  const here = latSet
+    ? lang === "ja"
+      ? "薬剤の組み合わせ"
+      : "Drug combination"
+    : group
+      ? kindLabel(lang, group)
+      : current && current.id !== root
+        ? current.target
+          ? relLabel(lang, current.kind)
+          : text(current, lang)
+        : "";
+  const centerBtn = (id: string, label: string) => (
+    <button
+      className="ghost go"
+      title={tr("center")}
+      aria-label={tr("center") + ": " + label}
+      onClick={() => focus(id)}
+    >
+      <Crosshair />
+    </button>
+  );
+  // Drawer width: dragged, nudged with the arrow keys, or widened at once.
+  const clampWidth = (w: number) =>
+    Math.round(Math.max(340, Math.min(w, window.innerWidth - 420, 1100)));
+  // Wide: as wide as the widen button makes it, which a small window caps.
+  const wide = width > 0 && width >= Math.min(640, window.innerWidth - 420);
+  function drag(e: React.PointerEvent<HTMLDivElement>) {
+    const main = shell.current,
+      grip = e.currentTarget;
+    if (!main) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    const right = main.getBoundingClientRect().right - 12;
+    let w = 0;
+    const move = (ev: PointerEvent) => {
+      w = clampWidth(right - ev.clientX);
+      main.style.setProperty("--drawer", w + "px");
+    };
+    const up = () => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", up);
+      grip.removeEventListener("pointercancel", up);
+      if (w) save("drawer", String(w));
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up);
+    grip.addEventListener("pointercancel", up);
+  }
+  function nudge(e: React.KeyboardEvent<HTMLDivElement>) {
+    const now =
+        e.currentTarget.parentElement?.getBoundingClientRect().width || 420,
+      step = e.shiftKey ? 96 : 32;
+    if (e.key === "ArrowLeft") save("drawer", String(clampWidth(now + step)));
+    else if (e.key === "ArrowRight")
+      save("drawer", String(clampWidth(now - step)));
+    else if (e.key === "Home") save("drawer", null);
+    else return;
+    e.preventDefault();
+  }
+  // Drugs on each side of a comparison: a workbook regimen's ingredients,
+  // or the drugs a Kyushu record's dosing names.
+  const drugsOf = (g: Graph, x: Item): Drug[] => {
+    const listed =
+      x.kind === "Regimen"
+        ? components(g, x.id).map((n) => ({ ja: n.ja, en: n.en, id: n.id }))
+        : [];
+    return listed.length
+      ? listed
+      : (scheduleOf(x, netOf(g))?.schedule.components || []).map((c) => ({
+          ja: c.drug,
+        }));
+  };
+  const drugRows =
+    pin && pinned && graph && rootNode && comparable(rootNode.kind)
+      ? compareDrugs(drugsOf(pin, pinned), drugsOf(graph, rootNode))
+      : [];
+  const drugLabel = (d: Drug) =>
+    lang === "en" && d.en ? (
+      d.en
+    ) : (
+      <DrugName ja={d.ja} lang={lang} names={names} />
+    );
 
   return (
     <>
       {header}
-      <main className={drawer && (current || group) ? "" : "solo"}>
+      <main
+        ref={shell}
+        className={drawer && (current || group || latSet) ? "" : "solo"}
+        style={
+          width
+            ? ({ "--drawer": width + "px" } as React.CSSProperties)
+            : undefined
+        }
+      >
         <section className="stage">
           <div className="topbar">
-            <div className="finder" ref={box}>
-              <label className={"search" + (targetMode ? " tracing" : "")}>
-                <Search size={18} />
-                <input
-                  aria-label={tr("search")}
-                  placeholder={targetMode ? tr("tracePh") : tr("searchPh")}
-                  value={q}
-                  onFocus={() => Open(true)}
-                  onChange={(e) => {
-                    Q(e.target.value);
-                    O(0);
-                    Open(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") Open(false);
-                    if (e.key === "Enter" && items[0]) {
-                      if (targetMode) connect(items[0].id);
-                      else focus(items[0].id);
-                    }
-                  }}
-                />
-                {q && (
-                  <button
-                    className="ghost"
-                    aria-label={tr("close")}
-                    onClick={() => Q("")}
-                  >
-                    <Close />
-                  </button>
+            <div className="lead">
+              <div className="finder" ref={box}>
+                <label className={"search" + (targetMode ? " tracing" : "")}>
+                  <Search size={18} />
+                  <input
+                    aria-label={tr("search")}
+                    placeholder={targetMode ? tr("tracePh") : tr("searchPh")}
+                    value={q}
+                    onFocus={() => Open(true)}
+                    onChange={(e) => {
+                      Q(e.target.value);
+                      O(0);
+                      Open(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") Open(false);
+                      if (e.key === "Enter" && items[0]) {
+                        if (targetMode) connect(items[0].id);
+                        else focus(items[0].id);
+                      }
+                    }}
+                  />
+                  {q && (
+                    <button
+                      className="ghost"
+                      aria-label={tr("close")}
+                      onClick={() => Q("")}
+                    >
+                      <Close />
+                    </button>
+                  )}
+                </label>
+                {(open || targetMode) && (
+                  <aside className="results">
+                    {targetMode && (
+                      <div className="hint">
+                        <Route size={15} /> {tr("traceHint")}
+                        <b>{node(root) && name(node(root)!, lang)}</b>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={strict}
+                            onChange={(e) => Strict(e.target.checked)}
+                          />{" "}
+                          {tr("strictOnly")}
+                        </label>
+                        <Button onClick={() => Target(false)}>
+                          {tr("cancel")}
+                        </Button>
+                      </div>
+                    )}
+                    {cfg.research && (
+                      <div className="filters">
+                        <select
+                          aria-label="Entity type"
+                          value={kind}
+                          onChange={(e) => {
+                            K(e.target.value);
+                            O(0);
+                          }}
+                        >
+                          <option value="">{tr("allKinds")}</option>
+                          <option value="All substances">
+                            {lang === "ja" ? "すべての成分" : "All substances"}
+                          </option>
+                          <option value="All regimens">
+                            {lang === "ja"
+                              ? "すべてのレジメン"
+                              : "All regimens"}
+                          </option>
+                          {stats?.counts.map((x) => (
+                            <option key={x.kind} value={x.kind}>
+                              {kindLabel(lang, x.kind)} · {x.count}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label="Status"
+                          value={status}
+                          onChange={(e) => {
+                            S(e.target.value);
+                            O(0);
+                          }}
+                        >
+                          <option value="">{tr("allStatus")}</option>
+                          {[
+                            "Source-supported",
+                            "PDF extraction",
+                            "Listed",
+                            "Candidate",
+                            "Published",
+                            "Workbook",
+                            "Unverified",
+                          ].map((s) => (
+                            <option key={s} value={s}>
+                              {statusLabel(lang, s)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    <div className="scrolllist">
+                      {items.map((x) => (
+                        <button
+                          className={"row " + (x.id === root ? "chosen" : "")}
+                          key={x.id}
+                          onClick={() =>
+                            targetMode ? connect(x.id) : focus(x.id)
+                          }
+                        >
+                          <small>
+                            <i style={{ background: colorOf(x.kind) }} />
+                            {kindLabel(lang, x.kind)} ·{" "}
+                            {statusLabel(lang, x.status)}
+                          </small>
+                          {text(x, lang)}
+                          {lang === "ja" && x.en && x.en !== x.ja && (
+                            <small className="en">{x.en}</small>
+                          )}
+                        </button>
+                      ))}
+                      {!items.length && (
+                        <p className="muted">
+                          {loaded ? tr("noResults") : tr("loading")}
+                        </p>
+                      )}
+                      {items.length >= offset + 40 && (
+                        <Button
+                          className="morebtn"
+                          onClick={() => O(offset + 40)}
+                        >
+                          {tr("more")}
+                        </Button>
+                      )}
+                    </div>
+                  </aside>
                 )}
-              </label>
-              {(open || targetMode) && (
-                <aside className="results">
-                  {targetMode && (
-                    <div className="hint">
-                      <Route size={15} /> {tr("traceHint")}
-                      <b>{node(root) && name(node(root)!, lang)}</b>
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={strict}
-                          onChange={(e) => Strict(e.target.checked)}
-                        />{" "}
-                        {tr("strictOnly")}
-                      </label>
-                      <Button onClick={() => Target(false)}>
-                        {tr("cancel")}
-                      </Button>
-                    </div>
-                  )}
-                  {cfg.research && (
-                    <div className="filters">
-                      <select
-                        aria-label="Entity type"
-                        value={kind}
-                        onChange={(e) => {
-                          K(e.target.value);
-                          O(0);
-                        }}
-                      >
-                        <option value="">{tr("allKinds")}</option>
-                        <option value="All substances">
-                          {lang === "ja" ? "すべての成分" : "All substances"}
-                        </option>
-                        <option value="All regimens">
-                          {lang === "ja" ? "すべてのレジメン" : "All regimens"}
-                        </option>
-                        {stats?.counts.map((x) => (
-                          <option key={x.kind} value={x.kind}>
-                            {kindLabel(lang, x.kind)} · {x.count}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        aria-label="Status"
-                        value={status}
-                        onChange={(e) => {
-                          S(e.target.value);
-                          O(0);
-                        }}
-                      >
-                        <option value="">{tr("allStatus")}</option>
-                        {[
-                          "Source-supported",
-                          "PDF extraction",
-                          "Listed",
-                          "Candidate",
-                          "Published",
-                          "Workbook",
-                          "Unverified",
-                        ].map((s) => (
-                          <option key={s} value={s}>
-                            {statusLabel(lang, s)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                  <div className="scrolllist">
-                    {items.map((x) => (
+              </div>
+              <div className="under">
+                {trail.length > 1 && (
+                  <nav
+                    className="crumbs"
+                    ref={crumbBar}
+                    onScroll={(e) => fadeCrumbs(e.currentTarget)}
+                    aria-label={lang === "ja" ? "最近の表示" : "Recent views"}
+                  >
+                    <History size={14} aria-hidden="true" />
+                    {trail.map((c) => (
                       <button
-                        className={"row " + (x.id === root ? "chosen" : "")}
-                        key={x.id}
-                        onClick={() =>
-                          targetMode ? connect(x.id) : focus(x.id)
-                        }
+                        key={c.k}
+                        className={c.delta === 0 ? "now" : ""}
+                        aria-current={c.delta === 0 ? "page" : undefined}
+                        title={crumbName(c)}
+                        onClick={() => c.delta && history.go(c.delta)}
                       >
-                        <small>
-                          <i style={{ background: colorOf(x.kind) }} />
-                          {kindLabel(lang, x.kind)} ·{" "}
-                          {statusLabel(lang, x.status)}
-                        </small>
-                        {text(x, lang)}
-                        {lang === "ja" && x.en && x.en !== x.ja && (
-                          <small className="en">{x.en}</small>
-                        )}
+                        {crumbName(c)}
                       </button>
                     ))}
-                    {!items.length && (
-                      <p className="muted">
-                        {loaded ? tr("noResults") : tr("loading")}
-                      </p>
-                    )}
-                    {items.length >= offset + 40 && (
-                      <Button
-                        className="morebtn"
-                        onClick={() => O(offset + 40)}
-                      >
-                        {tr("more")}
-                      </Button>
-                    )}
+                  </nav>
+                )}
+                {graph?.path && (
+                  <div className="pathbar">
+                    <Route size={16} />
+                    <b>
+                      {graph.edges.length} {tr("pathLinks")}
+                    </b>
+                    · {graph.curated ? tr("curated") : tr("shortest")} ·{" "}
+                    {graph.edges.filter((e) => !supported(e.status)).length}
+                    {tr("pending")}
+                    <Button onClick={exitTrace}>{tr("exitTrace")}</Button>
                   </div>
-                </aside>
-              )}
+                )}
+                {error && (
+                  <p role="alert" className="toast">
+                    {error}
+                    <button
+                      className="ghost"
+                      onClick={() => E("")}
+                      aria-label={tr("close")}
+                    >
+                      <Close />
+                    </button>
+                  </p>
+                )}
+              </div>
             </div>
             <div className="actions">
-              <Button
-                title={tr("back")}
-                aria-label={tr("back")}
-                disabled={!trail.length}
-                onClick={() => {
-                  focus(trail[trail.length - 1], true);
-                  Trail(trail.slice(0, -1));
-                }}
-              >
-                <ArrowLeft />
-              </Button>
+              <span className="histbtns">
+                <Button
+                  title={tr("back")}
+                  aria-label={tr("back")}
+                  disabled={nav.stack.at <= 0}
+                  onClick={() => history.back()}
+                >
+                  <ArrowLeft />
+                </Button>
+                <Button
+                  title={tr("forward")}
+                  aria-label={tr("forward")}
+                  disabled={
+                    nav.stack.at < 0 ||
+                    nav.stack.at >= nav.stack.entries.length - 1
+                  }
+                  onClick={() => history.forward()}
+                >
+                  <ArrowRight />
+                </Button>
+              </span>
               {cfg.research && (
                 <select
                   aria-label={tr("depth")}
                   value={depth}
                   onChange={(e) => {
                     D(+e.target.value);
-                    reset();
+                    reset(+e.target.value);
                   }}
                 >
                   {[1, 2, 3, 4].map((n) => (
@@ -1453,8 +2154,39 @@ export default function Explorer({
                   ))}
                 </select>
               )}
+              {cancerId && (
+                <Button
+                  aria-pressed={showLattice}
+                  title={
+                    lang === "ja"
+                      ? "このがん種のレジメンを薬剤の組み合わせごとにまとめ、薬剤数の順に並べます"
+                      : "Group this cancer's regimens by drug combination, arranged by number of drugs"
+                  }
+                  onClick={() => lattice(!showLattice)}
+                >
+                  <Workflow />
+                  {lang === "ja" ? "組み合わせ図" : "Lattice"}
+                </Button>
+              )}
+              {!table && !showLattice && schedules.size > 0 && (
+                <Button
+                  aria-pressed={rings}
+                  title={
+                    lang === "ja"
+                      ? "レジメンに投与スケジュール図を表示（ポインタを合わせると拡大）"
+                      : "Show schedule rings on regimens (point at one to enlarge it)"
+                  }
+                  onClick={() => save("rings", rings ? "0" : null)}
+                >
+                  <CircleDot />
+                  {lang === "ja" ? "スケジュール図" : "Rings"}
+                </Button>
+              )}
               <Button
-                onClick={() => V(!table)}
+                onClick={() => {
+                  V(!table);
+                  lattice(false);
+                }}
                 aria-label={table ? tr("graph") : tr("list")}
                 disabled={!graph}
               >
@@ -1463,31 +2195,6 @@ export default function Explorer({
               </Button>
             </div>
           </div>
-
-          {graph?.path && (
-            <div className="pathbar">
-              <Route size={16} />
-              <b>
-                {graph.edges.length} {tr("pathLinks")}
-              </b>
-              · {graph.curated ? tr("curated") : tr("shortest")} ·{" "}
-              {graph.edges.filter((e) => !supported(e.status)).length}
-              {tr("pending")}
-              <Button onClick={reset}>{tr("exitTrace")}</Button>
-            </div>
-          )}
-          {error && (
-            <p role="alert" className="toast">
-              {error}
-              <button
-                className="ghost"
-                onClick={() => E("")}
-                aria-label={tr("close")}
-              >
-                <Close />
-              </button>
-            </p>
-          )}
 
           <div className="canvas">
             {load && root && <Loader load={load} lang={lang} over={!!graph} />}
@@ -1562,10 +2269,49 @@ export default function Explorer({
                   </tbody>
                 </table>
               </div>
+            ) : showLattice ? (
+              latticeData && latticeNotes ? (
+                <LatticeView
+                  key={"lat:" + cancerId}
+                  id={cancerId!}
+                  lattice={latticeData.lattice}
+                  records={latticeData.records}
+                  title={
+                    latticeData.cancer ? name(latticeData.cancer, lang) : ""
+                  }
+                  focusSet={latticeFocus}
+                  focusRecord={latticeRecord}
+                  selected={latSet || undefined}
+                  notes={latticeNotes}
+                  lang={lang}
+                  names={names}
+                  onSelect={(k) => {
+                    A("lat:" + k);
+                    Drawer(true);
+                  }}
+                />
+              ) : (
+                <div key="lat-wait" className="lattice" />
+              )
             ) : (
               <div key="canvas" className="surface" ref={canvas} />
             )}
-            {graph && !table && (
+            {peek &&
+              rings &&
+              !table &&
+              !showLattice &&
+              schedules.get(peek.id) &&
+              node(peek.id) && (
+                <RingPeek
+                  found={schedules.get(peek.id)!}
+                  name={text(node(peek.id)!, lang)}
+                  lang={lang}
+                  names={names}
+                  x={peek.x}
+                  y={peek.y}
+                />
+              )}
+            {graph && !table && !showLattice && (
               <>
                 <div className="zoom">
                   <Button
@@ -1616,7 +2362,7 @@ export default function Explorer({
               </>
             )}
             <div className="foot">
-              {graph && !table && !graph.path && (
+              {graph && !table && !showLattice && !graph.path && (
                 <div className="legend">
                   {allKinds.map((k) => {
                     const allowed = !cfg.kinds || cfg.kinds.includes(k);
@@ -1657,11 +2403,17 @@ export default function Explorer({
                 </div>
               )}
               <ShieldCheck size={13} /> {tr("notice")}
-              {graph?.truncated && (
+              {(showLattice ? latticeData?.truncated : graph?.truncated) && (
                 <b className="warnpill">{tr("truncated")}</b>
               )}
               {graph && !graph.path && (
-                <span className="tip">{tr("tipDbl")}</span>
+                <span className="tip">
+                  {showLattice
+                    ? lang === "ja"
+                      ? "カードに触れると系統、クリックで記録の一覧"
+                      : "Hover a card to trace its family; click to list its records"
+                    : tr("tipDbl")}
+                </span>
               )}
               {cfg.research && graph && (
                 <span className="exports">
@@ -1669,7 +2421,9 @@ export default function Explorer({
                   <a
                     href={
                       "data:application/json;charset=utf-8," +
-                      encodeURIComponent(JSON.stringify(graph))
+                      encodeURIComponent(
+                        JSON.stringify({ ...graph, linked: undefined }),
+                      )
                     }
                     download="neighborhood.json"
                   >
@@ -1680,7 +2434,7 @@ export default function Explorer({
                   </button>
                   <button
                     className="ghost"
-                    disabled={table}
+                    disabled={table || showLattice}
                     onClick={() =>
                       cy.current &&
                       download(
@@ -1697,374 +2451,477 @@ export default function Explorer({
           </div>
         </section>
 
-        {drawer && (current || group) && (
+        {drawer && (current || group || latSet) && (
           <aside className="drawer">
-            <button
-              className="ghost closer"
-              aria-label={tr("close")}
-              onClick={() => Drawer(false)}
-            >
-              <Close />
-            </button>
-            {group && groupInfo ? (
-              <>
-                <Badge kind={group} lang={lang} />
-                <h2>
-                  {kindLabel(lang, group)}{" "}
-                  <span className="muted">
-                    {groupInfo.total}
-                    {tr("members")}
-                  </span>
-                </h2>
-                {(groupInfo.shown < groupInfo.total || expanded.has(group)) && (
-                  <Button
-                    onClick={() =>
-                      setExpanded((s) => {
-                        const c = new Set(s);
-                        if (c.has(group)) c.delete(group);
-                        else c.add(group);
-                        return c;
-                      })
-                    }
-                  >
-                    {expanded.has(group) ? tr("collapse") : tr("showAll")}
-                  </Button>
-                )}
-                <input
-                  className="filter"
-                  placeholder={tr("filterList")}
-                  value={filter}
-                  onChange={(e) => F(e.target.value)}
-                />
-                <div className="list">
-                  {groupInfo.ids
-                    .map((id) => node(id)!)
-                    .filter((n) => n && match(n))
-                    .map((n) => (
-                      <button
-                        key={n.id}
-                        className="row"
-                        onClick={() => {
-                          choose(n.id);
-                        }}
-                        onDoubleClick={() => focus(n.id)}
-                      >
-                        <small>{statusLabel(lang, n.status)}</small>
-                        {text(n, lang)}
+            <div
+              className="grip"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={lang === "ja" ? "パネルの幅" : "Panel width"}
+              aria-valuemin={340}
+              aria-valuemax={1100}
+              aria-valuenow={width || undefined}
+              tabIndex={0}
+              title={
+                lang === "ja"
+                  ? "ドラッグで幅を変更（ダブルクリックで元の幅）"
+                  : "Drag to resize (double-click to reset)"
+              }
+              onPointerDown={drag}
+              onKeyDown={nudge}
+              onDoubleClick={() => save("drawer", null)}
+            />
+            <div className="drawer-bar">
+              <nav
+                className="minitrail"
+                aria-label={lang === "ja" ? "表示中の位置" : "Where you are"}
+              >
+                {rootNode &&
+                  (here ? (
+                    <>
+                      <button className="ghost" onClick={() => A(root)}>
+                        {text(rootNode, lang)}
                       </button>
-                    ))}
-                </div>
-              </>
-            ) : current ? (
-              <>
-                <div className="chiprow">
-                  {current.target ? (
-                    <span
-                      className="badge"
-                      style={{ "--c": "#6b4a5a" } as never}
-                    >
-                      {tr("relation")}
-                    </span>
+                      <ChevronRight size={14} aria-hidden="true" />
+                      <b>{here}</b>
+                    </>
                   ) : (
-                    <Badge kind={current.kind} lang={lang} />
-                  )}
-                  <Status s={current.status} lang={lang} />
-                </div>
-                <h2>
-                  {current.target
-                    ? relLabel(lang, current.kind)
-                    : name(current, lang)}
-                </h2>
-                {!current.target && (
-                  <p className="alt">
-                    {lang === "ja"
-                      ? current.en
-                      : current.ja !== current.en
-                        ? current.ja
-                        : ""}
-                    {current.code && current.code !== current.ja && (
-                      <code>{current.code}</code>
-                    )}
-                  </p>
-                )}
-                {!current.target && (
-                  <div className="actions">
-                    {current.id !== root && (
-                      <Button
-                        className="primary"
-                        onClick={() => focus(current.id)}
-                      >
-                        <Crosshair />
-                        {tr("center")}
-                      </Button>
-                    )}
-                    <Button
-                      disabled={busy}
-                      onClick={() => connect(current.id, true)}
-                    >
-                      <GitBranch />
-                      {tr("addNeighbors")}
-                    </Button>
-                    {role !== "doctor" ? (
-                      <Button
-                        disabled={!root || busy}
-                        onClick={() => {
-                          Target(true);
-                          K("");
-                          S("");
-                          Q("");
-                          O(0);
-                          Open(true);
-                        }}
-                      >
-                        <Route />
-                        {tr("trace")}
-                      </Button>
-                    ) : null}
-                    {graph &&
-                      root === current.id &&
-                      current.kind === "Regimen" && (
-                        <Button
-                          onClick={() =>
-                            P({
-                              ...graph,
-                              nodes: [
-                                current,
-                                ...graph.nodes.filter((n) => n.id !== root),
-                              ],
-                            })
-                          }
-                        >
-                          <Pin />
-                          {tr("pin")}
-                        </Button>
-                      )}
-                  </div>
-                )}
-                {current.target && (
-                  <div className="steps">
-                    <button
-                      className="row"
-                      onClick={() => choose(current.source)}
-                    >
-                      <small>{tr("from")}</small>
-                      {node(current.source) &&
-                        text(node(current.source)!, lang)}
-                    </button>
-                    <p>↓ {relLabel(lang, current.kind)}</p>
-                    <button
-                      className="row"
-                      onClick={() => choose(current.target)}
-                    >
-                      <small>{tr("to")}</small>
-                      {node(current.target) &&
-                        text(node(current.target)!, lang)}
-                    </button>
-                  </div>
-                )}
-                <div className="tabs" role="tablist">
-                  {(
-                    [
-                      ["summary", tr("summary")],
-                      ...(!current.target
-                        ? [
-                            [
-                              "links",
-                              tr("connections") + " " + neighbours.length,
-                            ],
-                          ]
-                        : []),
-                      ...(crosswalkable ? [["codes", tr("products")]] : []),
-                      ["evidence", tr("evidence")],
-                    ] as [string, string][]
-                  ).map(([k, v]) => (
-                    <button
-                      key={k}
-                      role="tab"
-                      aria-selected={tab === k}
-                      onClick={() => {
-                        Tab(k);
-                        F("");
-                      }}
-                    >
-                      {v}
-                    </button>
+                    <b>{text(rootNode, lang)}</b>
                   ))}
-                </div>
-                {tab === "summary" ||
-                (tab === "links" && current.target) ||
-                (tab === "codes" && !crosswalkable) ? (
-                  <div className="pane">
-                    {current.kind === "Product" && (
-                      <p className="caveat">{tr("productNote")}</p>
-                    )}
-                    {current.kind === "Hospital regimen" && (
-                      <p className="caveat">{tr("pdfNote")}</p>
-                    )}
-                    {current.status === "Candidate" && (
-                      <p className="caveat">{tr("candidateNote")}</p>
-                    )}
-                    {current.kind === "Regimen" && (
-                      <p className="muted">
-                        {tr("workbookId")} · {current.code}
-                      </p>
-                    )}
-                    {facts.length > 0 && (
-                      <>
-                        <h4>{tr("facts")}</h4>
-                        <dl className="facts">
-                          {facts.map(([k, v]) => (
-                            <div key={k}>
-                              <dt>{k}</dt>
-                              <dd>{v}</dd>
-                            </div>
-                          ))}
-                        </dl>
-                      </>
-                    )}
-                    {graph?.path && (
-                      <div className="steps">
-                        <h4>
-                          {lang === "ja"
-                            ? "根拠をたどる"
-                            : "Follow the evidence"}
-                        </h4>
-                        <p className="caveat">{tr("pathCaveat")}</p>
-                        {graph.edges.map((e, i) => (
+              </nav>
+              <button
+                className="ghost"
+                aria-pressed={wide}
+                title={
+                  wide
+                    ? lang === "ja"
+                      ? "パネルを元の幅に戻す"
+                      : "Default panel width"
+                    : lang === "ja"
+                      ? "パネルを広げる"
+                      : "Widen the panel"
+                }
+                aria-label={
+                  wide
+                    ? lang === "ja"
+                      ? "パネルを元の幅に戻す"
+                      : "Default panel width"
+                    : lang === "ja"
+                      ? "パネルを広げる"
+                      : "Widen the panel"
+                }
+                onClick={() =>
+                  save(
+                    "drawer",
+                    wide
+                      ? null
+                      : String(
+                          clampWidth(Math.max(720, window.innerWidth * 0.48)),
+                        ),
+                  )
+                }
+              >
+                {wide ? <PanelRightClose /> : <PanelRightOpen />}
+              </button>
+              <button
+                className="ghost"
+                aria-label={tr("close")}
+                title={tr("close")}
+                onClick={() => Drawer(false)}
+              >
+                <Close />
+              </button>
+            </div>
+            <div className="drawer-body" ref={side}>
+              {latSet && latticeData ? (
+                <LatticePanel
+                  key={latSet}
+                  lattice={latticeData.lattice}
+                  records={latticeData.records}
+                  set={latSet}
+                  focusRecord={latticeRecord}
+                  lang={lang}
+                  names={names}
+                  onSelect={(k) => A("lat:" + k)}
+                  onOpen={(id) => focus(id)}
+                />
+              ) : group && groupInfo ? (
+                <>
+                  <Badge kind={group} lang={lang} />
+                  <h2>
+                    {kindLabel(lang, group)}{" "}
+                    <span className="muted">
+                      {groupInfo.total}
+                      {tr("members")}
+                    </span>
+                  </h2>
+                  {(groupInfo.shown < groupInfo.total ||
+                    expanded.has(group)) && (
+                    <Button
+                      onClick={() =>
+                        setExpanded((s) => {
+                          const c = new Set(s);
+                          if (c.has(group)) c.delete(group);
+                          else c.add(group);
+                          return c;
+                        })
+                      }
+                    >
+                      {expanded.has(group) ? tr("collapse") : tr("showAll")}
+                    </Button>
+                  )}
+                  <input
+                    className="filter"
+                    placeholder={tr("filterList")}
+                    value={filter}
+                    onChange={(e) => F(e.target.value)}
+                  />
+                  <div className="list">
+                    {groupInfo.ids
+                      .map((id) => node(id)!)
+                      .filter((n) => n && match(n))
+                      .map((n) => (
+                        <div className="rowwrap" key={n.id}>
                           <button
-                            className="row"
-                            key={e.id}
-                            onClick={() => choose(e.id)}
-                          >
-                            <small>
-                              {i + 1} · {statusLabel(lang, e.status)}
-                            </small>
-                            {node(e.source) && text(node(e.source)!, lang)} →{" "}
-                            {relLabel(lang, e.kind)} →{" "}
-                            {node(e.target) && text(node(e.target)!, lang)}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {pin &&
-                      pinned &&
-                      graph &&
-                      node(root)?.kind === "Regimen" && (
-                        <section className="compare">
-                          <h4>
-                            {tr("comparedWith")}
-                            {text(pinned, lang)}
-                          </h4>
-                          {Array.from(
-                            new Map(
-                              [
-                                ...components(pin, pinned.id),
-                                ...components(graph, root),
-                              ].map((n) => [n.id, n]),
-                            ).values(),
-                          ).map((n) => {
-                            const a = components(pin, pinned.id).some(
-                                (x) => x.id === n.id,
-                              ),
-                              b = components(graph, root).some(
-                                (x) => x.id === n.id,
-                              );
-                            return (
-                              <p
-                                key={n.id}
-                                className={
-                                  a && b ? "both" : a ? "left" : "right"
-                                }
-                              >
-                                {text(n, lang)}
-                                <span>
-                                  {a
-                                    ? b
-                                      ? tr("shared")
-                                      : tr("pinnedOnly")
-                                    : tr("currentOnly")}
-                                </span>
-                              </p>
-                            );
-                          })}
-                          <Button onClick={() => P(undefined)}>
-                            {tr("clearCompare")}
-                          </Button>
-                        </section>
-                      )}
-                    {!current.target && neighbours.length > 0 && (
-                      <>
-                        <h4>{tr("connections")}</h4>
-                        <div className="relsum">
-                          {[
-                            ...new Map(
-                              neighbours.map((x) => [x.e.kind, 0]),
-                            ).keys(),
-                          ].map((k) => (
-                            <button
-                              key={k}
-                              onClick={() => {
-                                Tab("links");
-                                F("");
-                              }}
-                            >
-                              {relLabel(lang, k)}{" "}
-                              <b>
-                                {
-                                  neighbours.filter((x) => x.e.kind === k)
-                                    .length
-                                }
-                              </b>
-                            </button>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                ) : tab === "links" ? (
-                  <div className="pane">
-                    <input
-                      className="filter"
-                      placeholder={tr("filterList")}
-                      value={filter}
-                      onChange={(e) => F(e.target.value)}
-                    />
-                    {[...byRel].map(([k, list]) => (
-                      <div key={k}>
-                        <h4>
-                          {relLabel(lang, k)}{" "}
-                          <span className="muted">{list.length}</span>
-                        </h4>
-                        {list.map(({ e, n }) => (
-                          <button
-                            key={e.id}
                             className="row"
                             onClick={() => choose(n.id)}
                             onDoubleClick={() => focus(n.id)}
                           >
-                            <small>
-                              <i style={{ background: colorOf(n.kind) }} />
-                              {kindLabel(lang, n.kind)} ·{" "}
-                              {statusLabel(lang, e.status)}
-                            </small>
+                            <small>{statusLabel(lang, n.status)}</small>
                             {text(n, lang)}
                           </button>
-                        ))}
-                      </div>
+                          {centerBtn(n.id, text(n, lang))}
+                        </div>
+                      ))}
+                  </div>
+                </>
+              ) : current ? (
+                <>
+                  <div className="chiprow">
+                    {current.target ? (
+                      <span
+                        className="badge"
+                        style={{ "--c": "#6b4a5a" } as never}
+                      >
+                        {tr("relation")}
+                      </span>
+                    ) : (
+                      <Badge kind={current.kind} lang={lang} />
+                    )}
+                    <Status s={current.status} lang={lang} />
+                  </div>
+                  <h2>
+                    {current.target
+                      ? relLabel(lang, current.kind)
+                      : name(current, lang)}
+                  </h2>
+                  {!current.target && (
+                    <p className="alt">
+                      {lang === "ja"
+                        ? current.en
+                        : current.ja !== current.en
+                          ? current.ja
+                          : ""}
+                      {current.code && current.code !== current.ja && (
+                        <code>{current.code}</code>
+                      )}
+                    </p>
+                  )}
+                  {!current.target && (
+                    <div className="actions">
+                      {current.id !== root && (
+                        <Button
+                          className="primary"
+                          onClick={() => focus(current.id)}
+                        >
+                          <Crosshair />
+                          {tr("center")}
+                        </Button>
+                      )}
+                      <Button
+                        disabled={busy}
+                        onClick={() => connect(current.id, true)}
+                      >
+                        <GitBranch />
+                        {tr("addNeighbors")}
+                      </Button>
+                      {role !== "doctor" ? (
+                        <Button
+                          disabled={!root || busy}
+                          onClick={() => {
+                            Target(true);
+                            K("");
+                            S("");
+                            Q("");
+                            O(0);
+                            Open(true);
+                          }}
+                        >
+                          <Route />
+                          {tr("trace")}
+                        </Button>
+                      ) : null}
+                      {graph &&
+                        root === current.id &&
+                        comparable(current.kind) && (
+                          <Button
+                            onClick={() => {
+                              P({
+                                ...graph,
+                                nodes: [
+                                  current,
+                                  ...graph.nodes.filter((n) => n.id !== root),
+                                ],
+                              });
+                              pinStore(current.id);
+                            }}
+                          >
+                            <Pin />
+                            {tr("pin")}
+                          </Button>
+                        )}
+                    </div>
+                  )}
+                  {current.target && (
+                    <div className="steps">
+                      <button
+                        className="row"
+                        onClick={() => choose(current.source)}
+                      >
+                        <small>{tr("from")}</small>
+                        {node(current.source) &&
+                          text(node(current.source)!, lang)}
+                      </button>
+                      <p>↓ {relLabel(lang, current.kind)}</p>
+                      <button
+                        className="row"
+                        onClick={() => choose(current.target)}
+                      >
+                        <small>{tr("to")}</small>
+                        {node(current.target) &&
+                          text(node(current.target)!, lang)}
+                      </button>
+                    </div>
+                  )}
+                  <div className="tabs" role="tablist">
+                    {(
+                      [
+                        ["summary", tr("summary")],
+                        ...(!current.target
+                          ? [
+                              [
+                                "links",
+                                tr("connections") + " " + neighbours.length,
+                              ],
+                            ]
+                          : []),
+                        ...(crosswalkable ? [["codes", tr("products")]] : []),
+                        ["evidence", tr("evidence")],
+                      ] as [string, string][]
+                    ).map(([k, v]) => (
+                      <button
+                        key={k}
+                        role="tab"
+                        aria-selected={tab === k}
+                        onClick={() => {
+                          Tab(k);
+                          F("");
+                        }}
+                      >
+                        {v}
+                      </button>
                     ))}
                   </div>
-                ) : tab === "codes" && crosswalkable ? (
-                  <div className="pane">
-                    <Crosswalk key={root} id={root} lang={lang} show={chain} />
-                  </div>
-                ) : (
-                  <div className="pane">
-                    <Evidence x={current} lang={lang} full={cfg.research} />
-                  </div>
-                )}
-              </>
-            ) : null}
-            {!current && !group && <BookOpen />}
+                  {tab === "summary" ||
+                  (tab === "links" && current.target) ||
+                  (tab === "codes" && !crosswalkable) ? (
+                    <div className="pane">
+                      {current.kind === "Product" && (
+                        <p className="caveat">{tr("productNote")}</p>
+                      )}
+                      {current.kind === "Hospital regimen" && (
+                        <p className="caveat">{tr("pdfNote")}</p>
+                      )}
+                      {current.status === "Candidate" && (
+                        <p className="caveat">{tr("candidateNote")}</p>
+                      )}
+                      {current.kind === "Regimen" && (
+                        <p className="muted">
+                          {tr("workbookId")} · {current.code}
+                        </p>
+                      )}
+                      {!current.target && schedules.get(current.id) && (
+                        <ScheduleCard
+                          found={schedules.get(current.id)!}
+                          lang={lang}
+                          names={names}
+                        />
+                      )}
+                      {facts.length > 0 && (
+                        <>
+                          <h4>{tr("facts")}</h4>
+                          <dl className="facts">
+                            {facts.map(([k, v]) => (
+                              <div key={k}>
+                                <dt>{k}</dt>
+                                <dd>{v}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        </>
+                      )}
+                      {graph?.path && (
+                        <div className="steps">
+                          <h4>
+                            {lang === "ja"
+                              ? "根拠をたどる"
+                              : "Follow the evidence"}
+                          </h4>
+                          <p className="caveat">{tr("pathCaveat")}</p>
+                          {graph.edges.map((e, i) => (
+                            <button
+                              className="row"
+                              key={e.id}
+                              onClick={() => choose(e.id)}
+                            >
+                              <small>
+                                {i + 1} · {statusLabel(lang, e.status)}
+                              </small>
+                              {node(e.source) && text(node(e.source)!, lang)} →{" "}
+                              {relLabel(lang, e.kind)} →{" "}
+                              {node(e.target) && text(node(e.target)!, lang)}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {pin &&
+                        pinned &&
+                        graph &&
+                        comparable(node(root)?.kind) && (
+                          <section className="compare">
+                            {pinnedSchedule && schedules.get(root) && (
+                              <ScheduleDiff
+                                a={pinnedSchedule}
+                                b={schedules.get(root)!}
+                                aName={text(pinned, lang)}
+                                bName={text(node(root)!, lang)}
+                                lang={lang}
+                                names={names}
+                              />
+                            )}
+                            <h4>
+                              {tr("comparedWith")}
+                              {text(pinned, lang)}
+                            </h4>
+                            {/* Drugs by substance, whichever source each
+                              regimen comes from: a workbook regimen's
+                              ingredients or a Kyushu record's dosing. */}
+                            {drugRows.map((r) => (
+                              <p
+                                key={r.key}
+                                className={
+                                  r.state === "shared"
+                                    ? "both"
+                                    : r.state === "pinnedOnly"
+                                      ? "left"
+                                      : "right"
+                                }
+                              >
+                                {drugLabel((r.a || r.b)!)}
+                                <span>{tr(r.state)}</span>
+                              </p>
+                            ))}
+                            <Button
+                              onClick={() => {
+                                P(undefined);
+                                pinStore(null);
+                              }}
+                            >
+                              {tr("clearCompare")}
+                            </Button>
+                          </section>
+                        )}
+                      {!current.target && neighbours.length > 0 && (
+                        <>
+                          <h4>{tr("connections")}</h4>
+                          <div className="relsum">
+                            {[
+                              ...new Map(
+                                neighbours.map((x) => [x.e.kind, 0]),
+                              ).keys(),
+                            ].map((k) => (
+                              <button
+                                key={k}
+                                onClick={() => {
+                                  Tab("links");
+                                  F("");
+                                }}
+                              >
+                                {relLabel(lang, k)}{" "}
+                                <b>
+                                  {
+                                    neighbours.filter((x) => x.e.kind === k)
+                                      .length
+                                  }
+                                </b>
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ) : tab === "links" ? (
+                    <div className="pane">
+                      <input
+                        className="filter"
+                        placeholder={tr("filterList")}
+                        value={filter}
+                        onChange={(e) => F(e.target.value)}
+                      />
+                      {[...byRel].map(([k, list]) => (
+                        <div key={k}>
+                          <h4>
+                            {relLabel(lang, k)}{" "}
+                            <span className="muted">{list.length}</span>
+                          </h4>
+                          {list.map(({ e, n }) => (
+                            <div className="rowwrap" key={e.id}>
+                              <button
+                                className="row"
+                                onClick={() => choose(n.id)}
+                                onDoubleClick={() => focus(n.id)}
+                              >
+                                <small>
+                                  <i style={{ background: colorOf(n.kind) }} />
+                                  {kindLabel(lang, n.kind)} ·{" "}
+                                  {statusLabel(lang, e.status)}
+                                </small>
+                                {text(n, lang)}
+                              </button>
+                              {centerBtn(n.id, text(n, lang))}
+                            </div>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  ) : tab === "codes" && crosswalkable ? (
+                    <div className="pane">
+                      <Crosswalk
+                        key={root}
+                        id={root}
+                        lang={lang}
+                        show={chain}
+                      />
+                    </div>
+                  ) : (
+                    <div className="pane">
+                      <Evidence x={current} lang={lang} full={cfg.research} />
+                    </div>
+                  )}
+                </>
+              ) : null}
+              {!current && !group && <BookOpen />}
+            </div>
           </aside>
         )}
       </main>

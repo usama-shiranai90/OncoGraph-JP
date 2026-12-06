@@ -40,6 +40,44 @@ test("bilingual search, component evidence and comparison", async ({
   }
   expect(errors).toEqual([]);
 });
+test("the view comes back after a reload, Back and Forward", async ({
+  page,
+}) => {
+  test.skip(!baselineRegimen, "Requires a workbook regimen code");
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  await page
+    .locator(".tiles button")
+    .filter({ hasText: "乳がん" })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/graph\/[0-9a-f-]{36}$/);
+  // The lattice is part of the address, so a reload keeps it.
+  await page.getByRole("button", { name: "組み合わせ図" }).click();
+  await expect(page).toHaveURL(/view=lattice/);
+  await page.reload();
+  const card = page.locator(".lat-card").first();
+  await card.click();
+  await expect(card).toHaveAttribute("aria-pressed", "true");
+  // Opening a regimen is a new step; the trail shows where it came from.
+  await page.getByLabel("検索", { exact: true }).fill(baselineRegimen);
+  await page.locator(".results").getByText(baselineRegimen).first().click();
+  await expect(page.locator(".crumbs")).toContainText("乳がん");
+  await expect(page.locator(".crumbs .now")).not.toContainText("乳がん");
+  const regimen = page.url();
+  // Back: the cancer's lattice with the chosen combination, as left.
+  await page.goBack();
+  await expect(page.locator(".crumbs .now")).toContainText("乳がん");
+  await expect(page.locator(".lat-card.picked")).toHaveCount(1);
+  await page.goForward();
+  await expect(page).toHaveURL(regimen);
+  // The toolbar's Back is the browser's Back.
+  await page.getByRole("button", { name: "戻る（前の表示）" }).click();
+  await expect(page.locator(".crumbs .now")).toContainText("乳がん");
+  await expect(page.locator(".lat-card.picked")).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
 test("counts, provenance, bounds and admin protection", async ({
   request: r,
 }) => {
